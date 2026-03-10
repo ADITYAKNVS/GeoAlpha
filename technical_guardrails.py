@@ -290,13 +290,15 @@ class TechnicalGuardrails:
             signal = "EXTREME"
         elif ratio > 1.5:
             signal = "HIGH"
-        elif ratio < 0.5:
-            signal = "LOW"
+        elif ratio < 0.8:
+            signal = "VERY_WEAK"
+        elif ratio < 1.0:
+            signal = "WEAK"
         else:
             signal = "NORMAL"
 
         return {
-            "is_anomaly": ratio > 1.5 or ratio < 0.5,
+            "is_anomaly": ratio > 1.5 or ratio < 1.0,  # Below average is now an anomaly
             "ratio": round(ratio, 2),
             "signal": signal,
             "data_valid": True,

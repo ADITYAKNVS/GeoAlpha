@@ -145,7 +145,7 @@ class HybridSignalCombiner:
             else:
                 return (0.50, "NORMAL")
 
-        # Anomalous volume — direction matters
+        # Anomalous volume — direction matters (HIGH/EXTREME)
         if vol_signal in ("HIGH", "EXTREME"):
             if daily_change_pct > 0.5:
                 score = min(0.95, 0.70 + (ratio - 1.5) * 0.10)
@@ -155,8 +155,8 @@ class HybridSignalCombiner:
                 return (score, "INSTITUTIONAL_SELLING")
             else:
                 return (0.50, "HIGH_VOL_FLAT")
-        elif vol_signal == "LOW":
-            return (0.50, "LOW_CONVICTION")
+        elif vol_signal == "VERY_WEAK":
+            return (0.45, "VERY_WEAK_PARTICIPATION")
 
         return (0.50, "NORMAL")
 

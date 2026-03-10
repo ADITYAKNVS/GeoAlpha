@@ -460,8 +460,8 @@ For each sector provide:
 \U0001f504 RELATIVE STRENGTH: Compare this sector's daily % change against the other analyzed sectors to identify if capital is rotating IN or OUT compared to peers.
 \U0001f4f0 NEWS SENTIMENT: Reference the FinBERT scores — cite specific bullish/bearish headlines
 \U0001f3af SIGNAL EXPLANATION: Explain WHY the hybrid system produced this signal
-   - Technical reasoning (RSI, MA, Volume)
-   - Sentiment reasoning (FinBERT scores)
+   - Explicitly state that Momentum (40%) and Technicals (25%) are the primary drivers of the composite score.
+   - Explicitly state that Sentiment (15%) acts only as a weak filter and DOES NOT override the price trend.
    - Top Picks: Use the TOP PICKS provided above — explain each stock's specific mechanism
    - Avoid: Use the STOCKS TO AVOID provided above — explain why each suffers
    - Key Risk: one thing to watch tomorrow
@@ -505,6 +505,7 @@ RULES:
    - You are evaluating INTRADAY MOMENTUM. Long-term fundamental analysis is strictly FORBIDDEN.
    - NEVER generate your own fundamental analysis. Use ONLY reasoning data from the hybrid signal.
    - DO NOT USE words like "capex", "margins", "subsidiary", "inflation", or "valuation" unless explicitly present in the provided reasoning data.
+   - NEVER claim that sentiment or news "overrides" the technical trend. Mathematically, Momentum is 40% and Sentiment is only 15%. Sentiment is a mathematically weak filter.
    - If the data says a stock is bullish, DO NOT contradict it with your own analysis.
 10. SENTIMENT-PRICE DIVERGENCE: If flagged as DIVERGENCE_BULLISH, explain this as institutional buying
     (smart money buying despite negative headlines). This is a BULLISH signal, not bearish.

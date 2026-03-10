@@ -489,8 +489,13 @@ class HybridSignalCombiner:
             f"V:{volume_score:.2f}×{w_vol:.2f} + S:{sent_score:.2f}×{w_sent:.2f})"
         )
 
-        # Map final_score to confidence (distance from 0.5, normalized)
-        confidence = min(1.0, abs(final_score - 0.5) * 2.5 + 0.30)
+        # Realign confidence strictly with the mathematical composite score
+        # so Confidence % exactly matches the calculated Final Score %.
+        if final_score >= 0.5:
+            confidence = final_score
+        else:
+            confidence = 1.0 - final_score
+        
         confidence = round(confidence, 2)
 
         # Reclassify sent_label for display purposes

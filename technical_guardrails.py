@@ -489,8 +489,12 @@ class TechnicalGuardrails:
                         agg_signal = "EXTREME"
                     elif avg_ratio > 1.5:
                         agg_signal = "HIGH"
-                    elif avg_ratio < 0.5:
-                        agg_signal = "LOW"
+                    elif avg_ratio >= 1.2:
+                        agg_signal = "ABOVE_AVERAGE"
+                    elif avg_ratio < 0.8:
+                        agg_signal = "VERY_WEAK"
+                    elif avg_ratio < 1.0:
+                        agg_signal = "WEAK"
                     else:
                         agg_signal = "NORMAL"
                     aggregated_volume = {

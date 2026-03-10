@@ -8,9 +8,9 @@ build/
 # Environment & secrets
 .env
 .streamlit/secrets.toml
-
-# System
+.venv/
 .DS_Store
+__pycache__/
 *.swp
 *.swo
 

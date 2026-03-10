@@ -11,22 +11,30 @@ import streamlit.components.v1 as components
 # ── Local ML modules ──
 from sentiment_engine import SentimentEngine
 from technical_guardrails import TechnicalGuardrails
-from signal_combiner import HybridSignalCombiner
+from momentum_signal_combiner import HybridSignalCombiner
+from deep_dive_briefs import build_deep_dive_briefs
 
-# ── API Keys (loaded from .env — never hardcode secrets!) ──
+# ── API Keys (prefer Streamlit secrets, fallback to .env) ──
 import os
+
 try:
     from dotenv import load_dotenv
     load_dotenv()
 except ImportError:
     pass
 
-FINNHUB_API_KEY = os.environ.get("FINNHUB_API_KEY", "")
-GROQ_API_KEY = os.environ.get("GROQ_API_KEY", "")
-NEWSDATA_API_KEY = os.environ.get("NEWSDATA_API_KEY", "")
-MARKETAUX_API_KEY = os.environ.get("MARKETAUX_API_KEY", "")
-GNEWS_API_KEY = os.environ.get("GNEWS_API_KEY", "")
-GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "")
+def get_secret(name: str, default: str = "") -> str:
+    try:
+        return st.secrets.get(name, os.environ.get(name, default))
+    except Exception:
+        return os.environ.get(name, default)
+
+FINNHUB_API_KEY = get_secret("FINNHUB_API_KEY")
+GROQ_API_KEY = get_secret("GROQ_API_KEY")
+NEWSDATA_API_KEY = get_secret("NEWSDATA_API_KEY")
+MARKETAUX_API_KEY = get_secret("MARKETAUX_API_KEY")
+GNEWS_API_KEY = get_secret("GNEWS_API_KEY")
+GEMINI_API_KEY = get_secret("GEMINI_API_KEY")
 
 client = Groq(api_key=GROQ_API_KEY)
 gemini_client = google_genai.Client(api_key=GEMINI_API_KEY)
@@ -285,71 +293,246 @@ def get_nifty_sector_changes():
 @st.cache_data(ttl=900)
 def get_all_news():
     global_articles, indian_articles, seen = [], [], set()
+
+    def article_key(headline):
+        return " ".join((headline or "").lower().split())
+
     for cat in ["general", "forex", "merger"]:
         try:
-            r = requests.get(f"https://finnhub.io/api/v1/news?category={cat}&token={FINNHUB_API_KEY}", timeout=5)
+            r = requests.get(
+                "https://finnhub.io/api/v1/news",
+                params={"category": cat, "token": FINNHUB_API_KEY},
+                timeout=5,
+            )
             for a in r.json():
                 h = a.get('headline', '')
-                if h and h not in seen:
-                    seen.add(h)
-                    global_articles.append({"headline": h, "url": a.get('url',''), "image": a.get('image',''), "source": "Finnhub"})
+                key = article_key(h)
+                if h and key not in seen:
+                    seen.add(key)
+                    global_articles.append({
+                        "headline": h,
+                        "summary": a.get('summary', ''),
+                        "url": a.get('url', ''),
+                        "image": a.get('image', ''),
+                        "source": "Finnhub",
+                    })
         except: continue
     try:
-        r = requests.get(f"https://newsdata.io/api/1/news?apikey={NEWSDATA_API_KEY}&country=in&category=business&language=en", timeout=5)
+        r = requests.get(
+            "https://newsdata.io/api/1/news",
+            params={
+                "apikey": NEWSDATA_API_KEY,
+                "country": "in",
+                "category": "business",
+                "language": "en",
+            },
+            timeout=5,
+        )
         for a in r.json().get('results', []):
             h = a.get('title', '')
-            if h and h not in seen:
-                seen.add(h)
-                indian_articles.append({"headline": h, "url": a.get('link',''), "image": a.get('image_url',''), "source": "NewsData"})
+            key = article_key(h)
+            if h and key not in seen:
+                seen.add(key)
+                indian_articles.append({
+                    "headline": h,
+                    "summary": a.get('description', '') or a.get('content', ''),
+                    "url": a.get('link', ''),
+                    "image": a.get('image_url', ''),
+                    "source": "NewsData",
+                })
     except: pass
     try:
-        r = requests.get(f"https://api.marketaux.com/v1/news/all?api_token={MARKETAUX_API_KEY}&countries=in&filter_entities=true&language=en&limit=10", timeout=5)
+        r = requests.get(
+            "https://api.marketaux.com/v1/news/all",
+            params={
+                "api_token": MARKETAUX_API_KEY,
+                "countries": "in",
+                "filter_entities": "true",
+                "language": "en",
+                "limit": 10,
+            },
+            timeout=5,
+        )
         for a in r.json().get('data', []):
             h = a.get('title', '')
-            if h and h not in seen:
-                seen.add(h)
-                global_articles.append({"headline": h, "url": a.get('url',''), "image": a.get('image_url',''), "source": "MarketAux"})
+            key = article_key(h)
+            if h and key not in seen:
+                seen.add(key)
+                global_articles.append({
+                    "headline": h,
+                    "summary": a.get('description', ''),
+                    "url": a.get('url', ''),
+                    "image": a.get('image_url', ''),
+                    "source": "MarketAux",
+                })
     except: pass
     try:
-        r = requests.get(f"https://gnews.io/api/v4/search?q=oil+OPEC+war+sanctions+crude+geopolitical&lang=en&max=10&apikey={GNEWS_API_KEY}", timeout=5)
+        r = requests.get(
+            "https://gnews.io/api/v4/search",
+            params={
+                "q": "oil OPEC war sanctions crude geopolitical",
+                "lang": "en",
+                "max": 10,
+                "apikey": GNEWS_API_KEY,
+            },
+            timeout=5,
+        )
         for a in r.json().get('articles', []):
             h = a.get('title', '')
-            if h and h not in seen:
-                seen.add(h)
-                global_articles.append({"headline": h, "url": a.get('url',''), "image": a.get('image',''), "source": "GNews"})
+            key = article_key(h)
+            if h and key not in seen:
+                seen.add(key)
+                global_articles.append({
+                    "headline": h,
+                    "summary": a.get('description', ''),
+                    "url": a.get('url', ''),
+                    "image": a.get('image', ''),
+                    "source": "GNews",
+                })
     except: pass
     return global_articles[:15], indian_articles[:15]
 
-SECTOR_KEYWORDS = {
-    "Metals": "steel+copper+aluminium+iron+ore+China+manufacturing",
-    "Banking": "RBI+rate+cut+credit+NPA+bank+HDFC+ICICI+SBI",
-    "IT": "IT+services+Nasdaq+TCS+Infosys+Wipro+tech+AI",
-    "Pharma": "USFDA+drug+pharma+generic+Sun+Pharma+Cipla",
-    "Oil & Gas": "crude+oil+OPEC+refining+ONGC+Reliance+BPCL",
-    "Gold": "gold+jewellery+Titan+Kalyan+bullion",
-    "Infrastructure": "infrastructure+capex+highway+railway+L&T",
-    "FMCG": "FMCG+rural+demand+HUL+ITC+Nestle+consumer",
+SECTOR_QUERY_CONFIG = {
+    "Metals": [
+        "India metals steel aluminium copper Tata Steel Hindalco JSW Steel",
+        "iron ore LME china manufacturing steel demand India metals",
+    ],
+    "Banking": [
+        "India banking RBI repo rate HDFC Bank ICICI SBI credit growth",
+        "NBFC deposit growth bond yield banking sector India",
+    ],
+    "IT": [
+        "India IT services TCS Infosys Wipro HCLTech outsourcing software",
+        "enterprise technology cloud digital transformation India IT",
+    ],
+    "Pharma": [
+        "India pharma USFDA drug approval Sun Pharma Cipla Dr Reddy",
+        "generic drugs clinical trial API India pharma sector",
+    ],
+    "Oil & Gas": [
+        "India oil gas crude OPEC ONGC Reliance BPCL HPCL IOC",
+        "refining GRM natural gas LNG petroleum India energy sector",
+    ],
+    "Gold": [
+        "India gold bullion jewellery Titan Kalyan Jewellers Senco Gold",
+        "gold ETF gold import precious metals India jewellery demand",
+    ],
+    "Infrastructure": [
+        "India infrastructure capex L&T highway railway construction order book",
+        "ports metro EPC power transmission infrastructure India",
+    ],
+    "FMCG": [
+        "India FMCG HUL ITC Nestle Britannia Dabur rural demand",
+        "consumer goods volume growth pricing power India FMCG",
+    ],
 }
 
 @st.cache_data(ttl=900)
 def get_sector_news(sector_name):
-    keywords = SECTOR_KEYWORDS.get(sector_name, "")
+    queries = SECTOR_QUERY_CONFIG.get(sector_name, [])
     articles, seen = [], set()
-    try:
-        r = requests.get(f"https://api.marketaux.com/v1/news/all?api_token={MARKETAUX_API_KEY}&search={keywords}&language=en&limit=5", timeout=5)
-        for a in r.json().get('data', []):
-            h = a.get('title', '')
-            if h and h not in seen:
-                seen.add(h); articles.append({"headline": h, "source": "MarketAux"})
-    except: pass
-    try:
-        r = requests.get(f"https://gnews.io/api/v4/search?q={keywords}&lang=en&max=5&apikey={GNEWS_API_KEY}", timeout=5)
-        for a in r.json().get('articles', []):
-            h = a.get('title', '')
-            if h and h not in seen:
-                seen.add(h); articles.append({"headline": h, "source": "GNews"})
-    except: pass
-    return articles[:8]
+
+    def article_key(headline):
+        return " ".join((headline or "").lower().split())
+
+    for query in queries[:2]:
+        try:
+            r = requests.get(
+                "https://api.marketaux.com/v1/news/all",
+                params={
+                    "api_token": MARKETAUX_API_KEY,
+                    "search": query,
+                    "language": "en",
+                    "filter_entities": "true",
+                    "limit": 4,
+                },
+                timeout=5,
+            )
+            for a in r.json().get('data', []):
+                h = a.get('title', '')
+                key = article_key(h)
+                if h and key not in seen:
+                    seen.add(key)
+                    articles.append({
+                        "headline": h,
+                        "summary": a.get('description', ''),
+                        "source": "MarketAux",
+                        "url": a.get('url', ''),
+                        "image": a.get('image_url', ''),
+                        "sector_origin": sector_name,
+                    })
+        except: pass
+
+        try:
+            r = requests.get(
+                "https://gnews.io/api/v4/search",
+                params={
+                    "q": query,
+                    "lang": "en",
+                    "max": 4,
+                    "apikey": GNEWS_API_KEY,
+                },
+                timeout=5,
+            )
+            for a in r.json().get('articles', []):
+                h = a.get('title', '')
+                key = article_key(h)
+                if h and key not in seen:
+                    seen.add(key)
+                    articles.append({
+                        "headline": h,
+                        "summary": a.get('description', ''),
+                        "source": "GNews",
+                        "url": a.get('url', ''),
+                        "image": a.get('image', ''),
+                        "sector_origin": sector_name,
+                    })
+        except: pass
+
+    return articles
+
+def filter_sector_articles(sector_name, articles, engine, limit=8):
+    ranked = []
+    seen = set()
+
+    for article in articles:
+        headline = article.get("headline", "").strip()
+        if not headline:
+            continue
+
+        dedupe_key = " ".join(headline.lower().split())
+        if dedupe_key in seen:
+            continue
+
+        context_text = " ".join(
+            part for part in [headline, article.get("summary", "")] if part
+        )
+        relevance = engine.classify_sector_relevance(context_text, sector_name)
+        if not relevance["is_relevant"] or relevance["confidence"] < 0.68:
+            continue
+
+        seen.add(dedupe_key)
+        ranked.append({
+            **article,
+            "relevance_score": round(
+                relevance["confidence"] +
+                (0.05 if relevance["relevance_type"] == "direct" else 0.0),
+                4,
+            ),
+        })
+
+    ranked.sort(
+        key=lambda item: (
+            item.get("relevance_score", 0.0),
+            len(item.get("summary", "")),
+        ),
+        reverse=True,
+    )
+
+    cleaned = []
+    for article in ranked[:limit]:
+        cleaned.append({k: v for k, v in article.items() if k != "relevance_score"})
+    return cleaned
 
 # ══════════════════════════════════════════════════════════════
 # SLIMMED LLM ANALYSIS (Prompt reduced ~70%)
@@ -369,16 +552,9 @@ def analyze_with_llm(prices, nifty_data, selected_sectors, hybrid_results,
     for sector, hs in hybrid_results.items():
         signal_context += f"\n--- {sector} ---\n"
         signal_context += f"Signal: {hs.signal} (confidence: {hs.confidence:.0%})\n"
-        m_score = getattr(hs, "momentum_score", 0.5)
-        v_score = getattr(hs, "volume_score", 0.5)
-        breadth = getattr(hs, "breadth", "UNKNOWN")
-
-        signal_context += f"Momentum: score {m_score:.2f} (daily change {sector_changes.get(sector, 0.0):+.2f}%) — WEIGHT 40%\n"
-        signal_context += f"Technical: {hs.technical_direction} ({hs.technical_confidence:.0%}) — WEIGHT 25%\n"
-        signal_context += f"Volume: score {v_score:.2f} — WEIGHT 20%\n"
-        signal_context += f"Sentiment: {hs.sentiment_label} ({hs.sentiment_score:.0%}) — WEIGHT 15%\n"
+        signal_context += f"Technical: {hs.technical_direction} ({hs.technical_confidence:.0%})\n"
+        signal_context += f"Sentiment: {hs.sentiment_label} ({hs.sentiment_score:.0%})\n"
         signal_context += f"Agreement: {hs.agreement}\n"
-        signal_context += f"Breadth: {breadth}\n"
         for r in hs.reasoning:
             signal_context += f"  {r}\n"
         if hs.crash_warning:
@@ -408,19 +584,17 @@ def analyze_with_llm(prices, nifty_data, selected_sectors, hybrid_results,
             if critical:
                 signal_context += f"  CRITICAL macro factors (MUST use): {', '.join(critical)}\n"
 
-        # Stock picks with reasons + momentum data
+        # Stock picks with reasons
         top_picks = tech_details.get("top_picks", [])
         avoid_picks = tech_details.get("avoid_picks", [])
         if top_picks:
-            signal_context += "  TOP PICKS (momentum-verified):\n"
+            signal_context += "  TOP PICKS (with reasoning):\n"
             for p in top_picks:
-                signal_context += f"    \U0001f7e2 {p['name']}: {p['reason']} (tech score: {p.get('score', 0):.3f}, daily: {p.get('daily_change', 0):+.2f}%, RSI: {p.get('rsi', 50):.0f})\n"
+                signal_context += f"    \U0001f7e2 {p['name']}: {p['reason']}\n"
         if avoid_picks:
-            signal_context += "  STOCKS TO AVOID (momentum-verified bearish):\n"
+            signal_context += "  STOCKS TO AVOID (with reasoning):\n"
             for p in avoid_picks:
-                signal_context += f"    \U0001f534 {p['name']}: {p['reason']} (tech score: {p.get('score', 0):.3f}, daily: {p.get('daily_change', 0):+.2f}%, RSI: {p.get('rsi', 50):.0f})\n"
-        if not avoid_picks:
-            signal_context += "  NO STOCKS TO AVOID: All stocks in this sector have neutral-to-positive momentum.\n"
+                signal_context += f"    \U0001f534 {p['name']}: {p['reason']}\n"
 
     # Global sentiment summary
     sent_summary = (
@@ -452,16 +626,16 @@ def analyze_with_llm(prices, nifty_data, selected_sectors, hybrid_results,
         output_instructions = """
 For each sector provide:
 ### [Sector] | Nifty: [exact %] | Signal: [use the pre-computed signal above]
+\U0001f9fe QUICK BRIEF: one short paragraph summarizing direction, confidence, and the top driver
 \U0001f4ca MACRO PICTURE: ONLY use macro factors marked CRITICAL above. DO NOT reference factors marked IRRELEVANT.
 \U0001f30d GEOPOLITICAL ANALYSIS: Only if FinBERT flagged relevant geo headlines
 \U0001f3ed FUNDAMENTAL ANALYSIS: Company-level impact, margins, supply chains
   - If SUBSECTOR DIVERGENCE is flagged, you MUST explain which subsector benefits and which suffers, and WHY.
   - For Oil & Gas: Always separate upstream (ONGC, Oil India) vs downstream (BPCL, HPCL, IOC) impact.
-\U0001f504 RELATIVE STRENGTH: Compare this sector's daily % change against the other analyzed sectors to identify if capital is rotating IN or OUT compared to peers.
 \U0001f4f0 NEWS SENTIMENT: Reference the FinBERT scores — cite specific bullish/bearish headlines
 \U0001f3af SIGNAL EXPLANATION: Explain WHY the hybrid system produced this signal
-   - Explicitly state that Momentum (40%) and Technicals (25%) are the primary drivers of the composite score.
-   - Explicitly state that Sentiment (15%) acts only as a weak filter and DOES NOT override the price trend.
+   - Technical reasoning (RSI, MA, Volume)
+   - Sentiment reasoning (FinBERT scores)
    - Top Picks: Use the TOP PICKS provided above — explain each stock's specific mechanism
    - Avoid: Use the STOCKS TO AVOID provided above — explain why each suffers
    - Key Risk: one thing to watch tomorrow
@@ -473,42 +647,28 @@ For each sector provide:
 - Reasoning: [3 points — technical + sentiment + ONLY relevant macro factors]
 - IMPORTANT: Only reference macro factors marked as CRITICAL. Do NOT use IRRELEVANT factors.
 - If SUBSECTOR DIVERGENCE flagged: Explain which subsector benefits vs suffers.
-- \U0001f504 RELATIVE STRENGTH: Compare this sector's daily % change against the other analyzed sectors to identify capital rotation.
 - Top Picks: Use the provided picks with their specific reasons. Explain WHY each stock benefits/suffers today.
 """
 
     system_prompt = f"""You are a data-driven Indian stock market analyst. Your role is to EXPLAIN
 pre-computed hybrid signals, NOT to decide them.
 
-ARCHITECTURE (v2.0 — Momentum-First):
-The signal is computed as: 40% Price Momentum + 25% Technical Indicators + 20% Volume Confirmation + 15% Sentiment.
-Price momentum is the PRIMARY signal. Sentiment is a SECONDARY filter.
-
 RULES:
-1. The signal (\U0001f7e2/\U0001f7e1/\U0001f534) has been computed by a hybrid ML system. Use it EXACTLY as provided.
-2. Explain the reasoning using the technical, momentum, volume, and sentiment data provided.
-3. Use ONLY the data provided. Never invent news, fundamentals, or data.
+1. The signal (\U0001f7e2/\U0001f7e1/\U0001f534) has been computed by a hybrid ML system. Use it exactly.
+2. Explain the reasoning using the technical and sentiment data provided.
+3. Use ONLY the data provided. Never invent news or data.
 4. Use exact prices and percentages from the data.
-5. Only reference currently listed NSE companies.
-6. MACRO RELEVANCE: Each sector has CRITICAL and IRRELEVANT macro factors listed.
+5. For moves < 1%: acknowledge normal volatility.
+6. Only reference currently listed NSE companies.
+7. MACRO RELEVANCE: Each sector has CRITICAL and IRRELEVANT macro factors listed.
    - NEVER mention IRRELEVANT factors (e.g., do NOT mention Nasdaq for Oil & Gas).
    - ALWAYS reference CRITICAL factors with exact values.
-7. SUBSECTOR DIVERGENCE: When flagged, you MUST explain the split.
+8. SUBSECTOR DIVERGENCE: When flagged, you MUST explain the split.
    - For Oil & Gas: Upstream (ONGC) benefits from high crude, Downstream (BPCL/HPCL) suffers.
    - For Metals: Ferrous (Tata Steel) driven by China demand, Non-Ferrous (Hindalco) by LME prices.
-8. STOCK PICKS: Use the pre-computed momentum-verified picks EXACTLY as provided.
-   - NEVER override stock picks. If the system says a stock is a top pick, explain WHY using the provided reason.
-   - NEVER add a stock to the avoid list unless the system explicitly flagged it as avoid.
-   - If no stocks are flagged to avoid, say "All stocks show neutral-to-positive momentum."
-   - Explain WHY each stock benefits/suffers based on the SPECIFIC mechanism and data provided.
-9. ANTI-HALLUCINATION RULES (CRITICAL):
-   - You are evaluating INTRADAY MOMENTUM. Long-term fundamental analysis is strictly FORBIDDEN.
-   - NEVER generate your own fundamental analysis. Use ONLY reasoning data from the hybrid signal.
-   - DO NOT USE words like "capex", "margins", "subsidiary", "inflation", or "valuation" unless explicitly present in the provided reasoning data.
-   - NEVER claim that sentiment or news "overrides" the technical trend. Mathematically, Momentum is 40% and Sentiment is only 15%. Sentiment is a mathematically weak filter.
-   - If the data says a stock is bullish, DO NOT contradict it with your own analysis.
-10. SENTIMENT-PRICE DIVERGENCE: If flagged as DIVERGENCE_BULLISH, explain this as institutional buying
-    (smart money buying despite negative headlines). This is a BULLISH signal, not bearish.
+9. STOCK PICKS: Use the pre-computed picks with their specific reasons.
+   - Explain WHY that specific stock benefits/suffers based on the mechanism provided.
+   - Never just list stock names without explaining the specific reason.
 
 {output_instructions}
 
@@ -520,9 +680,6 @@ LIVE DATA:
 - US 10Y Yield: {prices.get('bond_10y', 'N/A')}% | India G-Sec: {prices.get('india_gsec', 'N/A')}%
 - Copper: ${prices.get('copper', 'N/A')}/lb | Steel: ${prices.get('steel', 'N/A')}
 - Nasdaq: {nasdaq_text}
-
-SECTOR PERFORMANCE TODAY:
-{chr(10).join(f"- {s}: {sector_changes.get(s, 0):.2f}%" for s in selected)}
 
 NIFTY SECTORS:
 {nifty_text}
@@ -586,41 +743,15 @@ def render_signal_card(hybrid_signal):
     conf_pct = int(hs.confidence * 100)
     conf_color = accent
 
-    # Color-coded momentum/volume/sentiment mini-bars
-    def score_color(score):
-        if score >= 0.65: return "#00e676"
-        elif score >= 0.45: return "#ffab00"
-        else: return "#ff1744"
-
-    m_score = getattr(hs, "momentum_score", 0.5)
-    v_score = getattr(hs, "volume_score", 0.5)
-
-    m_color = score_color(m_score)
-    v_color = score_color(v_score)
-
     reasoning_html = ""
-    for r in hs.reasoning[:6]:
+    for r in hs.reasoning[:5]:
         reasoning_html += f'<div style="color:#aaa;font-size:12px;padding:2px 0;">  {r}</div>'
 
     alert_html = ""
     if hs.crash_warning:
-        alert_html = '<div style="background:rgba(255,23,68,0.15);border:1px solid rgba(255,23,68,0.3);border-radius:8px;padding:8px;margin-top:8px;color:#ff6b6b;font-weight:600;text-align:center;">🚨 CRASH WARNING — Momentum + Volume + Technicals all bearish</div>'
+        alert_html = '<div style="background:rgba(255,23,68,0.15);border:1px solid rgba(255,23,68,0.3);border-radius:8px;padding:8px;margin-top:8px;color:#ff6b6b;font-weight:600;text-align:center;">🚨 CRASH WARNING — Both layers agree bearish</div>'
     elif hs.rally_alert:
-        alert_html = '<div style="background:rgba(0,230,118,0.15);border:1px solid rgba(0,230,118,0.3);border-radius:8px;padding:8px;margin-top:8px;color:#69f0ae;font-weight:600;text-align:center;">🚀 RALLY ALERT — Momentum + Volume + Technicals all bullish</div>'
-
-    # Agreement badge
-    agreement_display = hs.agreement
-    agreement_color = "#aaa"
-    if hs.agreement == "DIVERGENCE_BULLISH":
-        agreement_display = "🔥 INSTITUTIONAL BUY"
-        agreement_color = "#00e676"
-    elif hs.agreement == "DIVERGENCE_BEARISH":
-        agreement_display = "⚠️ DISTRIBUTION"
-        agreement_color = "#ff1744"
-    elif hs.agreement == "ALIGNED":
-        agreement_color = "#00e676"
-    elif hs.agreement == "CONFLICT":
-        agreement_color = "#ff1744"
+        alert_html = '<div style="background:rgba(0,230,118,0.15);border:1px solid rgba(0,230,118,0.3);border-radius:8px;padding:8px;margin-top:8px;color:#69f0ae;font-weight:600;text-align:center;">🚀 RALLY ALERT — Both layers agree bullish</div>'
 
     return f"""
     <div class="{card_class} {pulse}">
@@ -637,30 +768,21 @@ def render_signal_card(hybrid_signal):
         <div style="margin-top:12px;">
             <div class="conf-bar-bg"><div class="conf-bar-fill" style="width:{conf_pct}%;background:{conf_color};"></div></div>
         </div>
-        <div style="display:flex;gap:8px;margin-top:12px;flex-wrap:wrap;">
-            <div style="flex:1;min-width:70px;background:rgba(255,255,255,0.03);border-radius:8px;padding:8px;border-left:3px solid {m_color};">
-                <div style="font-size:10px;color:#888;text-transform:uppercase;">📈 Momentum</div>
-                <div style="font-size:16px;font-weight:700;color:{m_color};">{m_score:.0%}</div>
-                <div style="font-size:10px;color:#666;">40% weight</div>
-            </div>
-            <div style="flex:1;min-width:70px;background:rgba(255,255,255,0.03);border-radius:8px;padding:8px;">
-                <div style="font-size:10px;color:#888;text-transform:uppercase;">⚙️ Technical</div>
+        <div style="display:flex;gap:12px;margin-top:12px;">
+            <div style="flex:1;background:rgba(255,255,255,0.03);border-radius:8px;padding:8px;">
+                <div style="font-size:10px;color:#888;text-transform:uppercase;">Technical</div>
                 <div style="font-size:14px;font-weight:600;color:#e8e8f0;">{hs.technical_direction}</div>
-                <div style="font-size:10px;color:#666;">25% · {hs.technical_confidence:.0%}</div>
+                <div style="font-size:11px;color:#aaa;">{hs.technical_confidence:.0%} conf</div>
             </div>
-            <div style="flex:1;min-width:70px;background:rgba(255,255,255,0.03);border-radius:8px;padding:8px;border-left:3px solid {v_color};">
-                <div style="font-size:10px;color:#888;text-transform:uppercase;">📊 Volume</div>
-                <div style="font-size:16px;font-weight:700;color:{v_color};">{v_score:.0%}</div>
-                <div style="font-size:10px;color:#666;">20% weight</div>
-            </div>
-            <div style="flex:1;min-width:70px;background:rgba(255,255,255,0.03);border-radius:8px;padding:8px;">
-                <div style="font-size:10px;color:#888;text-transform:uppercase;">🧠 Sentiment</div>
+            <div style="flex:1;background:rgba(255,255,255,0.03);border-radius:8px;padding:8px;">
+                <div style="font-size:10px;color:#888;text-transform:uppercase;">Sentiment</div>
                 <div style="font-size:14px;font-weight:600;color:#e8e8f0;">{hs.sentiment_label.title()}</div>
-                <div style="font-size:10px;color:#666;">15% · {hs.sentiment_score:.0%}</div>
+                <div style="font-size:11px;color:#aaa;">{hs.sentiment_score:.0%} score</div>
             </div>
-        </div>
-        <div style="margin-top:8px;text-align:center;">
-            <span style="font-size:12px;font-weight:600;color:{agreement_color};padding:3px 10px;background:rgba(255,255,255,0.05);border-radius:12px;">{agreement_display}</span>
+            <div style="flex:1;background:rgba(255,255,255,0.03);border-radius:8px;padding:8px;">
+                <div style="font-size:10px;color:#888;text-transform:uppercase;">Agreement</div>
+                <div style="font-size:14px;font-weight:600;color:#e8e8f0;">{hs.agreement}</div>
+            </div>
         </div>
         {reasoning_html}
         {alert_html}
@@ -782,6 +904,11 @@ if generate:
         # Step 2: Run FinBERT sentiment analysis
         with st.spinner("🧠 Running FinBERT sentiment analysis..."):
             engine = load_sentiment_engine()
+            if deep_dive:
+                for sector in selected:
+                    sector_news[sector] = filter_sector_articles(
+                        sector, sector_news.get(sector, []), engine
+                    )
             all_headlines = [a["headline"] for a in global_articles + indian_articles]
             global_sentiment = engine.analyze_batch(all_headlines)
 
@@ -798,9 +925,9 @@ if generate:
             hybrid_results = {}
             for sector in selected:
                 # Get sector-specific headlines + sentiment
-                all_sector_headlines = [a["headline"] for a in global_articles + indian_articles]
+                all_sector_headlines = list(global_articles + indian_articles)
                 if deep_dive and sector in sector_news:
-                    all_sector_headlines += [a["headline"] for a in sector_news[sector]]
+                    all_sector_headlines += sector_news[sector]
                 sector_sentiment = engine.analyze_sector_headlines(all_sector_headlines, sector)
 
                 daily_change = sector_changes.get(sector, 0.0)
@@ -814,11 +941,12 @@ if generate:
             # Fear & Greed
             fg_data = combiner.compute_fear_greed(
                 list(hybrid_results.values()), global_sentiment)
+            sector_briefs = build_deep_dive_briefs(hybrid_results) if deep_dive else []
 
         # ── RENDER: Signal Cards ──
         st.markdown("""<div style="text-align:center;margin:20px 0;">
-            <h2 style="font-size:28px;font-weight:800;color:#e8e8f0;">⚡ Momentum-First Signal Dashboard</h2>
-            <p style="color:#888;font-size:13px;">40% Momentum · 25% Technical · 20% Volume · 15% Sentiment</p>
+            <h2 style="font-size:28px;font-weight:800;color:#e8e8f0;">⚡ Hybrid Signal Dashboard</h2>
+            <p style="color:#888;font-size:13px;">FinBERT NLP + Technical Guardrails + ML Signal Combiner</p>
         </div>""", unsafe_allow_html=True)
 
         # Fear & Greed + Sentiment Overview
@@ -875,6 +1003,19 @@ if generate:
                     </div>""", unsafe_allow_html=True)
 
         st.divider()
+
+        if deep_dive and sector_briefs:
+            st.markdown("### 🧾 Quick Sector Briefs")
+            for brief in sector_briefs:
+                st.markdown(f"""
+                <div class="glass-card" style="padding:14px 16px;">
+                    <div style="font-size:16px;font-weight:700;color:#e8e8f0;">{brief['sector']}</div>
+                    <div style="font-size:13px;color:#d7d7e0;margin-top:4px;">{brief['summary']}</div>
+                    <div style="font-size:12px;color:#9fa3b5;margin-top:6px;">{brief['details']}</div>
+                </div>
+                """, unsafe_allow_html=True)
+
+            st.divider()
 
         # AI Deep Analysis
         with st.expander("🤖 AI Analysis Report" if not deep_dive else "🔬 Deep Institutional Report", expanded=True):

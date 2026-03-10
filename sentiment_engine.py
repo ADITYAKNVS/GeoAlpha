@@ -13,52 +13,136 @@ import torch
 import numpy as np
 from transformers import AutoTokenizer, AutoModelForSequenceClassification
 
-# ── Sector-headline relevance keywords ────────────────────────────
+# ── Sector-headline relevance rules ───────────────────────────────
 SECTOR_RELEVANCE = {
-    "Metals": [
-        "steel", "copper", "aluminium", "aluminum", "iron ore", "metal",
-        "china manufacturing", "china pmi", "lme", "hindalco", "tata steel",
-        "jsw", "sail", "mining", "coking coal", "zinc", "nickel",
-        "china stimulus", "china property", "china demand"
-    ],
-    "Banking": [
-        "rbi", "rate cut", "rate hike", "interest rate", "credit growth",
-        "npa", "fii", "bank", "hdfc", "icici", "sbi", "kotak", "axis",
-        "liquidity", "monetary policy", "g-sec", "bond yield", "nbfc",
-        "deposit", "lending"
-    ],
-    "IT": [
-        "it services", "tech spending", "nasdaq", "infosys", "tcs",
-        "wipro", "hcl tech", "outsourcing", "ai contract", "cloud",
-        "digital transformation", "enterprise tech", "silicon valley",
-        "us recession", "tech layoff", "software"
-    ],
-    "Pharma": [
-        "usfda", "fda", "drug approval", "pharma", "generic", "sun pharma",
-        "dr reddy", "lupin", "cipla", "biotech", "clinical trial",
-        "pharma export", "api", "drug", "healthcare"
-    ],
-    "Oil & Gas": [
-        "crude oil", "opec", "oil price", "refining", "grm", "ongc",
-        "reliance", "hpcl", "bpcl", "iocl", "petroleum", "natural gas",
-        "oil sanction", "oil import", "fuel", "petrol", "diesel",
-        "oil production"
-    ],
-    "Gold": [
-        "gold price", "jewellery", "jewelry", "titan", "kalyan",
-        "senco gold", "gold import", "gold etf", "wedding season",
-        "festival", "precious metal", "bullion", "gold demand"
-    ],
-    "Infrastructure": [
-        "infrastructure", "capex", "road project", "railway", "l&t",
-        "larsen", "irb", "gmr", "smart city", "highway", "port",
-        "construction", "cement", "real estate", "housing"
-    ],
-    "FMCG": [
-        "fmcg", "rural demand", "consumer spending", "hul", "itc",
-        "nestle", "britannia", "dabur", "marico", "colgate",
-        "volume growth", "inflation", "consumer goods", "retail"
-    ],
+    "Metals": {
+        "primary": [
+            "steel", "iron ore", "aluminium", "aluminum", "copper", "zinc",
+            "nickel", "mining", "coking coal", "metal prices", "lme",
+        ],
+        "secondary": [
+            "china manufacturing", "china pmi", "china stimulus",
+            "china property", "china demand", "smelter", "ferrous",
+            "non ferrous", "non-ferrous",
+        ],
+        "companies": [
+            "tata steel", "hindalco", "jsw steel", "sail", "vedanta",
+            "jindal steel", "nalco", "national aluminium",
+        ],
+    },
+    "Banking": {
+        "primary": [
+            "bank", "banking", "rbi", "repo rate", "reverse repo",
+            "credit growth", "deposit growth", "interest rate", "npa",
+            "liquidity", "bond yield", "g sec", "g-sec", "nbfc",
+            "loan growth", "net interest margin", "nim", "casa",
+        ],
+        "secondary": [
+            "monetary policy", "slippages", "provisioning", "lending",
+            "borrowing cost", "treasury yield",
+        ],
+        "companies": [
+            "hdfc bank", "icici bank", "sbi", "state bank of india",
+            "kotak bank", "axis bank", "indusind bank", "pnb",
+        ],
+    },
+    "IT": {
+        "primary": [
+            "it services", "software", "cloud", "outsourcing",
+            "digital transformation", "enterprise tech", "tech spending",
+            "artificial intelligence", "genai", "ai spending",
+            "data center", "deal win",
+        ],
+        "secondary": [
+            "nasdaq", "us recession", "tech layoffs", "discretionary spending",
+            "automation", "consulting", "platform engineering",
+        ],
+        "companies": [
+            "tcs", "infosys", "wipro", "hcl tech", "hcltech",
+            "tech mahindra", "ltimindtree", "persistent systems",
+        ],
+    },
+    "Pharma": {
+        "primary": [
+            "usfda", "fda", "drug approval", "pharma", "generic",
+            "clinical trial", "api", "formulation", "drug pricing",
+            "healthcare", "anda", "warning letter",
+        ],
+        "secondary": [
+            "biotech", "specialty drug", "inspection", "manufacturing plant",
+            "patent challenge", "therapy",
+        ],
+        "companies": [
+            "sun pharma", "dr reddy", "dr. reddy", "cipla", "lupin",
+            "aurobindo", "zydus", "torrent pharma",
+        ],
+    },
+    "Oil & Gas": {
+        "primary": [
+            "crude oil", "oil price", "brent", "wti", "opec",
+            "refining", "natural gas", "petroleum", "petrol", "diesel",
+            "grm", "oil import", "lng", "gas price", "refinery",
+        ],
+        "secondary": [
+            "upstream", "downstream", "exploration", "production",
+            "fuel marketing", "oil marketing", "middle east", "red sea",
+        ],
+        "companies": [
+            "ongc", "oil india", "reliance", "bpcl", "hpcl",
+            "hindustan petroleum", "iocl", "ioc", "gail",
+        ],
+    },
+    "Gold": {
+        "primary": [
+            "gold price", "bullion", "precious metal", "gold etf",
+            "gold import", "jewellery", "jewelry", "safe haven",
+            "gold demand", "central bank gold",
+        ],
+        "secondary": [
+            "wedding season", "festival demand", "hallmarking",
+            "gold loan", "store of value",
+        ],
+        "companies": [
+            "titan", "kalyan jewellers", "senco gold", "pc jeweller",
+            "muthoot finance", "manappuram",
+        ],
+    },
+    "Infrastructure": {
+        "primary": [
+            "infrastructure", "capex", "road project", "railway",
+            "highway", "port", "construction", "cement", "order book",
+            "epc", "metro project", "power transmission",
+        ],
+        "secondary": [
+            "smart city", "housing", "industrial corridor",
+            "government spending", "public works",
+        ],
+        "companies": [
+            "l&t", "larsen & toubro", "irb", "gmr", "nbcc",
+            "rvnl", "kec international", "afcons",
+        ],
+    },
+    "FMCG": {
+        "primary": [
+            "fmcg", "consumer goods", "rural demand", "consumer spending",
+            "volume growth", "retail demand", "pricing power",
+            "packaged foods", "staples", "input cost", "palm oil",
+        ],
+        "secondary": [
+            "inflation", "urban demand", "premiumization", "distribution",
+            "household spending",
+        ],
+        "companies": [
+            "hul", "hindustan unilever", "itc", "nestle", "britannia",
+            "dabur", "marico", "colgate", "godrej consumer",
+        ],
+    },
+}
+
+SECTOR_EXCLUSIONS = {
+    "Gold": ["gold medal", "golden globe", "golden visa"],
+    "Banking": ["blood bank", "river bank"],
+    "IT": ["railway ai", "defence ai", "healthcare ai"],
 }
 
 # Geopolitical keywords (sector-agnostic macro events)
@@ -68,6 +152,8 @@ GEO_KEYWORDS = [
     "embargo", "nuclear", "border tension", "coup", "election",
     "geopolitical", "diplomatic", "alliance"
 ]
+
+GEO_SENSITIVE_SECTORS = {"Oil & Gas", "Gold", "Banking", "Metals"}
 
 
 class SentimentEngine:
@@ -86,6 +172,32 @@ class SentimentEngine:
             self._model = AutoModelForSequenceClassification.from_pretrained(model_name)
             self._model.eval()
         return self._model, self._tokenizer
+
+    @staticmethod
+    def _normalize_text(text: str) -> str:
+        normalized = re.sub(r"[^a-z0-9&.+/\-\s]", " ", (text or "").lower())
+        return re.sub(r"\s+", " ", normalized).strip()
+
+    @classmethod
+    def _contains_term(cls, text: str, term: str) -> bool:
+        normalized_term = cls._normalize_text(term)
+        if not normalized_term:
+            return False
+
+        pattern = re.escape(normalized_term).replace(r"\ ", r"\s+")
+        if normalized_term[0].isalnum():
+            pattern = r"(?<![a-z0-9])" + pattern
+        if normalized_term[-1].isalnum():
+            pattern = pattern + r"(?![a-z0-9])"
+        return re.search(pattern, text) is not None
+
+    @classmethod
+    def _match_terms(cls, text: str, terms: list[str]) -> list[str]:
+        matched = []
+        for term in terms:
+            if cls._contains_term(text, term):
+                matched.append(term)
+        return matched
 
     # ── Core sentiment analysis ───────────────────────────────────
     def analyze_headline(self, text: str) -> dict:
@@ -197,8 +309,11 @@ class SentimentEngine:
     # ── Sector relevance detection ────────────────────────────────
     def classify_sector_relevance(self, headline: str, sector: str) -> dict:
         """
-        Determine if a headline is actually relevant to a specific sector.
-        Uses keyword matching + NLP context — replaces the "NO FORCED
+        Determine if a headline or article context is actually relevant to
+        a specific sector. Uses boundary-aware phrase matching so short
+        tokens do not trigger false positives.
+
+        Replaces the "NO FORCED
         CONNECTIONS" prompt engineering rule.
         
         Returns:
@@ -209,33 +324,71 @@ class SentimentEngine:
             "confidence": float,
           }
         """
-        text_lower = headline.lower()
-        sector_kws = SECTOR_RELEVANCE.get(sector, [])
+        text_normalized = self._normalize_text(headline)
+        rules = SECTOR_RELEVANCE.get(sector, {})
+        primary_matches = self._match_terms(text_normalized, rules.get("primary", []))
+        secondary_matches = self._match_terms(text_normalized, rules.get("secondary", []))
+        company_matches = self._match_terms(text_normalized, rules.get("companies", []))
+        exclusion_matches = self._match_terms(
+            text_normalized, SECTOR_EXCLUSIONS.get(sector, [])
+        )
+        geo_matches = self._match_terms(text_normalized, GEO_KEYWORDS)
+        is_geopolitical = bool(geo_matches)
 
-        # Direct keyword match
-        direct_matches = [kw for kw in sector_kws if kw in text_lower]
-        is_geopolitical = any(kw in text_lower for kw in GEO_KEYWORDS)
+        generic_primary_only = bool(primary_matches) and all(
+            match in {"bank", "banking"} for match in primary_matches
+        )
 
-        if direct_matches:
+        if exclusion_matches and (
+            (not primary_matches and not company_matches) or
+            (generic_primary_only and not company_matches and not secondary_matches)
+        ):
+            return {
+                "is_relevant": False,
+                "relevance_type": "none",
+                "is_geopolitical": is_geopolitical,
+                "confidence": 0.05,
+                "matched_keywords": [],
+            }
+
+        evidence_score = (
+            len(primary_matches) * 0.38 +
+            len(company_matches) * 0.34 +
+            len(secondary_matches) * 0.16
+        )
+
+        matched_keywords = primary_matches + company_matches + secondary_matches
+
+        if primary_matches or company_matches:
+            confidence = 0.68 + min(0.27, evidence_score * 0.08)
+            if len(primary_matches) + len(company_matches) >= 2:
+                confidence += 0.05
             return {
                 "is_relevant": True,
                 "relevance_type": "direct",
                 "is_geopolitical": is_geopolitical,
-                "confidence": min(0.95, 0.6 + len(direct_matches) * 0.1),
-                "matched_keywords": direct_matches,
+                "confidence": round(min(0.97, confidence), 4),
+                "matched_keywords": matched_keywords,
+            }
+
+        if len(secondary_matches) >= 2:
+            return {
+                "is_relevant": True,
+                "relevance_type": "indirect",
+                "is_geopolitical": is_geopolitical,
+                "confidence": round(min(0.79, 0.54 + len(secondary_matches) * 0.08), 4),
+                "matched_keywords": matched_keywords,
             }
 
         # Geopolitical but not directly relevant to sector
         if is_geopolitical:
-            # Only some sectors are affected by geopolitics
-            geo_sensitive_sectors = {"Oil & Gas", "Gold", "Banking"}
-            if sector in geo_sensitive_sectors:
+            if sector in GEO_SENSITIVE_SECTORS and (secondary_matches or primary_matches):
                 return {
                     "is_relevant": True,
                     "relevance_type": "indirect",
                     "is_geopolitical": True,
-                    "confidence": 0.5,
-                    "matched_keywords": [],
+                    "confidence": 0.52,
+                    "matched_keywords": matched_keywords + geo_matches,
                 }
             else:
                 return {
@@ -243,7 +396,7 @@ class SentimentEngine:
                     "relevance_type": "none",
                     "is_geopolitical": True,
                     "confidence": 0.2,
-                    "matched_keywords": [],
+                    "matched_keywords": geo_matches,
                 }
 
         return {
@@ -251,7 +404,7 @@ class SentimentEngine:
             "relevance_type": "none",
             "is_geopolitical": False,
             "confidence": 0.1,
-            "matched_keywords": [],
+            "matched_keywords": matched_keywords,
         }
 
     def analyze_sector_headlines(
@@ -264,37 +417,90 @@ class SentimentEngine:
         relevant = []
         irrelevant = []
 
-        for h in headlines:
-            rel = self.classify_sector_relevance(h, sector)
-            if rel["is_relevant"]:
-                sent = self.analyze_headline(h)
-                relevant.append({**sent, "relevance": rel})
+        for item in headlines:
+            if isinstance(item, dict):
+                headline = item.get("headline", "").strip()
+                summary = item.get("summary", "").strip()
+                context_text = " ".join(part for part in [headline, summary] if part)
+                source_bias = 1.12 if item.get("sector_origin") == sector else 1.0
+                relevance_threshold = 0.52 if item.get("sector_origin") == sector else 0.66
+                source_name = item.get("source", "")
             else:
-                irrelevant.append({"headline": h, "relevance": rel})
+                headline = str(item).strip()
+                context_text = headline
+                source_bias = 1.0
+                relevance_threshold = 0.66
+                source_name = ""
+
+            if not headline:
+                continue
+
+            rel = self.classify_sector_relevance(context_text, sector)
+            if rel["is_relevant"]:
+                if rel["confidence"] < relevance_threshold:
+                    irrelevant.append({"headline": headline, "relevance": rel})
+                    continue
+
+                sent = self.analyze_headline(headline)
+                weight = rel["confidence"] * source_bias
+                if rel["relevance_type"] == "direct":
+                    weight *= 1.08
+                relevant.append({
+                    **sent,
+                    "headline": headline,
+                    "source": source_name,
+                    "relevance": rel,
+                    "weight": round(weight, 4),
+                })
+            else:
+                irrelevant.append({"headline": headline, "relevance": rel})
 
         # Aggregate only relevant headlines
         if relevant:
-            pos_scores = [r["scores"]["positive"] for r in relevant]
-            neg_scores = [r["scores"]["negative"] for r in relevant]
+            weights = np.array([r["weight"] for r in relevant], dtype=float)
+            pos_scores = np.array([r["scores"]["positive"] for r in relevant], dtype=float)
+            neg_scores = np.array([r["scores"]["negative"] for r in relevant], dtype=float)
+            neu_scores = np.array([r["scores"]["neutral"] for r in relevant], dtype=float)
+            avg_relevance_conf = float(np.mean([r["relevance"]["confidence"] for r in relevant]))
 
-            avg_pos = np.mean(pos_scores)
-            avg_neg = np.mean(neg_scores)
+            weighted_total = float(np.sum(weights)) if len(weights) else 0.0
+            positive_weight = sum(r["weight"] for r in relevant if r["label"] == "positive")
+            negative_weight = sum(r["weight"] for r in relevant if r["label"] == "negative")
+            neutral_weight = sum(r["weight"] for r in relevant if r["label"] == "neutral")
 
-            if avg_pos > avg_neg + 0.1:
+            avg_pos = float(np.average(pos_scores, weights=weights))
+            avg_neg = float(np.average(neg_scores, weights=weights))
+            avg_neu = float(np.average(neu_scores, weights=weights))
+
+            if len(relevant) == 1 and avg_relevance_conf < 0.78:
+                sector_sentiment = "neutral"
+                sector_score = 0.5
+            elif avg_pos > avg_neg + 0.08 and avg_pos > avg_neu + 0.04:
                 sector_sentiment = "positive"
-                sector_score = float(avg_pos)
-            elif avg_neg > avg_pos + 0.1:
+                sector_score = float(avg_pos * (0.85 + avg_relevance_conf * 0.15))
+            elif avg_neg > avg_pos + 0.08 and avg_neg > avg_neu + 0.04:
                 sector_sentiment = "negative"
-                sector_score = float(avg_neg)
+                sector_score = float(avg_neg * (0.85 + avg_relevance_conf * 0.15))
             else:
                 sector_sentiment = "neutral"
                 sector_score = 0.5
         else:
             sector_sentiment = "neutral"
             sector_score = 0.5
+            avg_relevance_conf = 0.0
+            weighted_total = 0.0
+            positive_weight = 0.0
+            negative_weight = 0.0
+            neutral_weight = 0.0
 
         geo_count = sum(
             1 for r in relevant if r.get("relevance", {}).get("is_geopolitical")
+        )
+
+        relevant_sorted = sorted(
+            relevant,
+            key=lambda item: (item.get("weight", 0), item.get("score", 0)),
+            reverse=True,
         )
 
         return {
@@ -304,6 +510,19 @@ class SentimentEngine:
             "relevant_count": len(relevant),
             "total_count": len(headlines),
             "geo_headlines": geo_count,
-            "relevant_headlines": relevant,
+            "relevance_confidence": round(avg_relevance_conf, 4),
+            "coverage_ratio": round(len(relevant) / max(len(headlines), 1), 4),
+            "positive_pct": round((positive_weight / weighted_total) * 100, 1) if weighted_total else 0.0,
+            "negative_pct": round((negative_weight / weighted_total) * 100, 1) if weighted_total else 0.0,
+            "neutral_pct": round((neutral_weight / weighted_total) * 100, 1) if weighted_total else 100.0,
+            "bullish_headlines": [
+                item for item in relevant_sorted[:3]
+                if item["scores"]["positive"] >= 0.5
+            ],
+            "bearish_headlines": [
+                item for item in relevant_sorted[:3]
+                if item["scores"]["negative"] >= 0.5
+            ],
+            "relevant_headlines": relevant_sorted,
             "irrelevant_count": len(irrelevant),
         }

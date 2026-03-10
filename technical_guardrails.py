@@ -581,9 +581,20 @@ class TechnicalGuardrails:
             if r["score"] > 0.05 and len(top_picks) < 2:
                 daily = r.get("daily_change", {})
                 vol = r.get("volume", {})
+                chg = daily.get("change_pct", 0.0)
+                v_ratio = vol.get("ratio", 1.0)
+                
+                # Dynamic technical reason instead of hardcoded fundamentals
+                if v_ratio > 1.2:
+                    reason = f"Strong price/volume confirmation ({v_ratio:.1f}x avg volume)"
+                elif chg > 1.5:
+                    reason = "Strong intraday momentum"
+                else:
+                    reason = "Positive technical structure"
+                    
                 top_picks.append({
                     "name": r["stock_name"],
-                    "reason": r["why_bull"],
+                    "reason": reason,
                     "score": r["score"],
                     "daily_change": daily.get("change_pct", 0.0),
                     "volume_ratio": vol.get("ratio", 1.0),
@@ -595,19 +606,31 @@ class TechnicalGuardrails:
             daily = r.get("daily_change", {})
             d_chg = daily.get("change_pct", 0.0)
             
-            # Rule: Protect positive intraday movers from being 'Avoid'
-            # If stock is up > 1%, it cannot be an avoid pick unless it's extremely bearish (<-0.5)
-            if d_chg > 1.0 and r["score"] >= -0.5:
+            # Rule: Protect ALL positive intraday movers from being 'Avoid'
+            # If stock is green (> 0%), never flag as avoid for intraday.
+            if d_chg > 0.0:
                 continue
                 
             if r["score"] < -0.05 and len(avoid_picks) < 2:
                 vol = r.get("volume", {})
+                v_ratio = vol.get("ratio", 1.0)
+                
+                # Dynamic technical reason instead of hardcoded fundamentals
+                if d_chg < -1.5 and v_ratio > 1.2:
+                    reason = f"Heavy selling pressure ({v_ratio:.1f}x avg volume)"
+                elif d_chg < -1.0:
+                    reason = "Sharp intraday weakness"
+                elif r.get("rsi", 50.0) < 40:
+                    reason = "Technically weak (RSI approaching oversold)"
+                else:
+                    reason = "Negative technical structure"
+
                 avoid_picks.append({
                     "name": r["stock_name"],
-                    "reason": r["why_bear"],
+                    "reason": reason,
                     "score": r["score"],
                     "daily_change": d_chg,
-                    "volume_ratio": vol.get("ratio", 1.0),
+                    "volume_ratio": v_ratio,
                     "rsi": r.get("rsi", 50.0),
                 })
 

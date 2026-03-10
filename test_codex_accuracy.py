@@ -129,6 +129,38 @@ class MomentumCombinerTests(unittest.TestCase):
 
         self.assertNotEqual(result.signal, "🟡 Hold")
 
+    def test_aligned_hold_explains_capped_conviction(self):
+        technical = make_technical(
+            direction="BULLISH",
+            confidence=0.6,
+            score=0.15,
+            consensus="MOSTLY_BULLISH",
+            volume_ratio=0.8,
+            volume_anomaly=False,
+            volume_signal="NORMAL",
+            daily_change_pct=0.5,
+            weekly_change=0.0,
+            ma_signal="BULLISH",
+        )
+        sentiment = make_sentiment(
+            label="negative",
+            score=0.55,
+            relevant_count=6,
+            relevance_confidence=0.8,
+            negative_pct=55.0,
+        )
+
+        result = self.combiner.combine_signals(
+            technical=technical,
+            sentiment=sentiment,
+            sector="Metals",
+            daily_change_pct=0.5,
+        )
+
+        self.assertEqual(result.signal, "🟡 Hold")
+        self.assertTrue(any("capped at Hold" in reason for reason in result.reasoning))
+        self.assertFalse(any("high conviction" in reason.lower() for reason in result.reasoning))
+
 
 class SectorRelevanceTests(unittest.TestCase):
     def setUp(self):

@@ -626,19 +626,36 @@ def analyze_with_llm(prices, nifty_data, selected_sectors, hybrid_results,
         output_instructions = """
 For each sector provide:
 ### [Sector] | Nifty: [exact %] | Signal: [use the pre-computed signal above]
-\U0001f9fe QUICK BRIEF: one short paragraph summarizing direction, confidence, and the top driver
-\U0001f4ca MACRO PICTURE: ONLY use macro factors marked CRITICAL above. DO NOT reference factors marked IRRELEVANT.
-\U0001f30d GEOPOLITICAL ANALYSIS: Only if FinBERT flagged relevant geo headlines
-\U0001f3ed FUNDAMENTAL ANALYSIS: Company-level impact, margins, supply chains
-  - If SUBSECTOR DIVERGENCE is flagged, you MUST explain which subsector benefits and which suffers, and WHY.
-  - For Oil & Gas: Always separate upstream (ONGC, Oil India) vs downstream (BPCL, HPCL, IOC) impact.
-\U0001f4f0 NEWS SENTIMENT: Reference the FinBERT scores — cite specific bullish/bearish headlines
-\U0001f3af SIGNAL EXPLANATION: Explain WHY the hybrid system produced this signal
-   - Technical reasoning (RSI, MA, Volume)
-   - Sentiment reasoning (FinBERT scores)
-   - Top Picks: Use the TOP PICKS provided above — explain each stock's specific mechanism
-   - Avoid: Use the STOCKS TO AVOID provided above — explain why each suffers
-   - Key Risk: one thing to watch tomorrow
+
+Formatting is mandatory:
+- Put each section on its own block.
+- Leave one blank line between sections.
+- Never merge multiple headings into one paragraph.
+- Use this exact markdown structure:
+
+**Quick Brief**
+- one short bullet summarizing direction, confidence, and top driver
+
+**Macro Picture**
+- ONLY use macro factors marked CRITICAL above
+
+**Geopolitical Analysis**
+- only if FinBERT flagged relevant geo headlines
+
+**Fundamental Analysis**
+- company-level impact, margins, supply chains
+- if SUBSECTOR DIVERGENCE is flagged, explain which subsector benefits and which suffers, and WHY
+- for Oil & Gas, always separate upstream vs downstream impact
+
+**News Sentiment**
+- reference the FinBERT scores
+- cite specific bullish/bearish headlines
+
+**Signal Explanation**
+- explain why the hybrid system produced this signal
+- if the signal is Hold, NEVER call it high conviction
+- if momentum/technicals are bullish but volume or sentiment are weak, explicitly say those factors cap the signal at Hold
+- cover technical reasoning, sentiment reasoning, top picks, avoid names, and one key risk for tomorrow
 """
     else:
         output_instructions = """
@@ -669,6 +686,8 @@ RULES:
 9. STOCK PICKS: Use the pre-computed picks with their specific reasons.
    - Explain WHY that specific stock benefits/suffers based on the mechanism provided.
    - Never just list stock names without explaining the specific reason.
+10. FORMATTING: Every titled section must start on a new line with a blank line before the next section.
+11. CONVICTION LANGUAGE: If the final signal is Hold, describe conviction as reduced, capped, or moderate. Never call a Hold signal high conviction.
 
 {output_instructions}
 

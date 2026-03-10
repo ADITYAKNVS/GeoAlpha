@@ -325,7 +325,12 @@ class HybridSignalCombiner:
             reasoning.append(f"🏭 Breadth: {breadth_label} (consensus {stock_consensus})")
 
         if agreement == "ALIGNED":
-            reasoning.append("✅ Momentum and technicals agree.")
+            if signal == "🟡 Hold":
+                reasoning.append(
+                    "⚠️ Momentum and technicals agree, but weak volume and/or weak news keep conviction capped at Hold."
+                )
+            else:
+                reasoning.append("✅ Momentum and technicals agree with strong enough confirmation.")
         elif agreement == "CONFLICT":
             reasoning.append("⚠️ Momentum and technicals conflict.")
 

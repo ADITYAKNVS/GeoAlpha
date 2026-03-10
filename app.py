@@ -369,12 +369,16 @@ def analyze_with_llm(prices, nifty_data, selected_sectors, hybrid_results,
     for sector, hs in hybrid_results.items():
         signal_context += f"\n--- {sector} ---\n"
         signal_context += f"Signal: {hs.signal} (confidence: {hs.confidence:.0%})\n"
-        signal_context += f"Momentum: score {hs.momentum_score:.2f} (daily change {sector_changes.get(sector, 0.0):+.2f}%) — WEIGHT 40%\n"
+        m_score = getattr(hs, "momentum_score", 0.5)
+        v_score = getattr(hs, "volume_score", 0.5)
+        breadth = getattr(hs, "breadth", "UNKNOWN")
+
+        signal_context += f"Momentum: score {m_score:.2f} (daily change {sector_changes.get(sector, 0.0):+.2f}%) — WEIGHT 40%\n"
         signal_context += f"Technical: {hs.technical_direction} ({hs.technical_confidence:.0%}) — WEIGHT 25%\n"
-        signal_context += f"Volume: score {hs.volume_score:.2f} — WEIGHT 20%\n"
+        signal_context += f"Volume: score {v_score:.2f} — WEIGHT 20%\n"
         signal_context += f"Sentiment: {hs.sentiment_label} ({hs.sentiment_score:.0%}) — WEIGHT 15%\n"
         signal_context += f"Agreement: {hs.agreement}\n"
-        signal_context += f"Breadth: {hs.breadth}\n"
+        signal_context += f"Breadth: {breadth}\n"
         for r in hs.reasoning:
             signal_context += f"  {r}\n"
         if hs.crash_warning:
@@ -582,8 +586,11 @@ def render_signal_card(hybrid_signal):
         elif score >= 0.45: return "#ffab00"
         else: return "#ff1744"
 
-    m_color = score_color(hs.momentum_score)
-    v_color = score_color(hs.volume_score)
+    m_score = getattr(hs, "momentum_score", 0.5)
+    v_score = getattr(hs, "volume_score", 0.5)
+
+    m_color = score_color(m_score)
+    v_color = score_color(v_score)
 
     reasoning_html = ""
     for r in hs.reasoning[:6]:
@@ -627,7 +634,7 @@ def render_signal_card(hybrid_signal):
         <div style="display:flex;gap:8px;margin-top:12px;flex-wrap:wrap;">
             <div style="flex:1;min-width:70px;background:rgba(255,255,255,0.03);border-radius:8px;padding:8px;border-left:3px solid {m_color};">
                 <div style="font-size:10px;color:#888;text-transform:uppercase;">📈 Momentum</div>
-                <div style="font-size:16px;font-weight:700;color:{m_color};">{hs.momentum_score:.0%}</div>
+                <div style="font-size:16px;font-weight:700;color:{m_color};">{m_score:.0%}</div>
                 <div style="font-size:10px;color:#666;">40% weight</div>
             </div>
             <div style="flex:1;min-width:70px;background:rgba(255,255,255,0.03);border-radius:8px;padding:8px;">
@@ -637,7 +644,7 @@ def render_signal_card(hybrid_signal):
             </div>
             <div style="flex:1;min-width:70px;background:rgba(255,255,255,0.03);border-radius:8px;padding:8px;border-left:3px solid {v_color};">
                 <div style="font-size:10px;color:#888;text-transform:uppercase;">📊 Volume</div>
-                <div style="font-size:16px;font-weight:700;color:{v_color};">{hs.volume_score:.0%}</div>
+                <div style="font-size:16px;font-weight:700;color:{v_color};">{v_score:.0%}</div>
                 <div style="font-size:10px;color:#666;">20% weight</div>
             </div>
             <div style="flex:1;min-width:70px;background:rgba(255,255,255,0.03);border-radius:8px;padding:8px;">

@@ -290,12 +290,36 @@ def get_nifty_sector_changes():
             changes[name] = 0.0
     return changes
 
+def coerce_text(value):
+    if value is None:
+        return ""
+    if isinstance(value, str):
+        return value
+    if isinstance(value, (int, float, bool)):
+        return str(value)
+    if isinstance(value, dict):
+        preferred = [
+            value.get("headline"),
+            value.get("title"),
+            value.get("summary"),
+            value.get("description"),
+            value.get("content"),
+            value.get("text"),
+            value.get("name"),
+        ]
+        joined = " ".join(coerce_text(item).strip() for item in preferred if item).strip()
+        if joined:
+            return joined
+    if isinstance(value, (list, tuple, set)):
+        return " ".join(coerce_text(item).strip() for item in value if item).strip()
+    return str(value)
+
 @st.cache_data(ttl=900)
 def get_all_news():
     global_articles, indian_articles, seen = [], [], set()
 
     def article_key(headline):
-        return " ".join((headline or "").lower().split())
+        return " ".join(coerce_text(headline).lower().split())
 
     for cat in ["general", "forex", "merger"]:
         try:
@@ -305,13 +329,13 @@ def get_all_news():
                 timeout=5,
             )
             for a in r.json():
-                h = a.get('headline', '')
+                h = coerce_text(a.get('headline', ''))
                 key = article_key(h)
                 if h and key not in seen:
                     seen.add(key)
                     global_articles.append({
                         "headline": h,
-                        "summary": a.get('summary', ''),
+                        "summary": coerce_text(a.get('summary', '')),
                         "url": a.get('url', ''),
                         "image": a.get('image', ''),
                         "source": "Finnhub",
@@ -329,13 +353,13 @@ def get_all_news():
             timeout=5,
         )
         for a in r.json().get('results', []):
-            h = a.get('title', '')
+            h = coerce_text(a.get('title', ''))
             key = article_key(h)
             if h and key not in seen:
                 seen.add(key)
                 indian_articles.append({
                     "headline": h,
-                    "summary": a.get('description', '') or a.get('content', ''),
+                    "summary": coerce_text(a.get('description', '') or a.get('content', '')),
                     "url": a.get('link', ''),
                     "image": a.get('image_url', ''),
                     "source": "NewsData",
@@ -354,13 +378,13 @@ def get_all_news():
             timeout=5,
         )
         for a in r.json().get('data', []):
-            h = a.get('title', '')
+            h = coerce_text(a.get('title', ''))
             key = article_key(h)
             if h and key not in seen:
                 seen.add(key)
                 global_articles.append({
                     "headline": h,
-                    "summary": a.get('description', ''),
+                    "summary": coerce_text(a.get('description', '')),
                     "url": a.get('url', ''),
                     "image": a.get('image_url', ''),
                     "source": "MarketAux",
@@ -378,13 +402,13 @@ def get_all_news():
             timeout=5,
         )
         for a in r.json().get('articles', []):
-            h = a.get('title', '')
+            h = coerce_text(a.get('title', ''))
             key = article_key(h)
             if h and key not in seen:
                 seen.add(key)
                 global_articles.append({
                     "headline": h,
-                    "summary": a.get('description', ''),
+                    "summary": coerce_text(a.get('description', '')),
                     "url": a.get('url', ''),
                     "image": a.get('image', ''),
                     "source": "GNews",
@@ -433,7 +457,7 @@ def get_sector_news(sector_name):
     articles, seen = [], set()
 
     def article_key(headline):
-        return " ".join((headline or "").lower().split())
+        return " ".join(coerce_text(headline).lower().split())
 
     for query in queries[:2]:
         try:
@@ -449,13 +473,13 @@ def get_sector_news(sector_name):
                 timeout=5,
             )
             for a in r.json().get('data', []):
-                h = a.get('title', '')
+                h = coerce_text(a.get('title', ''))
                 key = article_key(h)
                 if h and key not in seen:
                     seen.add(key)
                     articles.append({
                         "headline": h,
-                        "summary": a.get('description', ''),
+                        "summary": coerce_text(a.get('description', '')),
                         "source": "MarketAux",
                         "url": a.get('url', ''),
                         "image": a.get('image_url', ''),
@@ -475,13 +499,13 @@ def get_sector_news(sector_name):
                 timeout=5,
             )
             for a in r.json().get('articles', []):
-                h = a.get('title', '')
+                h = coerce_text(a.get('title', ''))
                 key = article_key(h)
                 if h and key not in seen:
                     seen.add(key)
                     articles.append({
                         "headline": h,
-                        "summary": a.get('description', ''),
+                        "summary": coerce_text(a.get('description', '')),
                         "source": "GNews",
                         "url": a.get('url', ''),
                         "image": a.get('image', ''),
@@ -496,7 +520,7 @@ def filter_sector_articles(sector_name, articles, engine, limit=8):
     seen = set()
 
     for article in articles:
-        headline = article.get("headline", "").strip()
+        headline = coerce_text(article.get("headline", "")).strip()
         if not headline:
             continue
 
@@ -505,7 +529,7 @@ def filter_sector_articles(sector_name, articles, engine, limit=8):
             continue
 
         context_text = " ".join(
-            part for part in [headline, article.get("summary", "")] if part
+            part for part in [headline, coerce_text(article.get("summary", ""))] if part
         )
         relevance = engine.classify_sector_relevance(context_text, sector_name)
         if not relevance["is_relevant"] or relevance["confidence"] < 0.68:

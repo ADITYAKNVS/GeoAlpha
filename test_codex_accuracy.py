@@ -181,6 +181,14 @@ class SectorRelevanceTests(unittest.TestCase):
         self.assertTrue(result["is_relevant"])
         self.assertGreaterEqual(result["confidence"], 0.75)
 
+    def test_dict_payload_does_not_crash_relevance_filter(self):
+        payload = {
+            "title": "Infosys signs cloud deal",
+            "description": {"text": "Large outsourcing contract with US client"},
+        }
+        result = self.engine.classify_sector_relevance(payload, "IT")
+        self.assertTrue(result["is_relevant"])
+
 
 if __name__ == "__main__":
     unittest.main()

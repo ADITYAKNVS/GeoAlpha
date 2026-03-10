@@ -174,8 +174,42 @@ class SentimentEngine:
         return self._model, self._tokenizer
 
     @staticmethod
+    def _coerce_text(text) -> str:
+        if text is None:
+            return ""
+        if isinstance(text, str):
+            return text
+        if isinstance(text, (int, float, bool)):
+            return str(text)
+        if isinstance(text, dict):
+            preferred = [
+                text.get("headline"),
+                text.get("title"),
+                text.get("summary"),
+                text.get("description"),
+                text.get("content"),
+                text.get("text"),
+                text.get("name"),
+            ]
+            joined = " ".join(
+                SentimentEngine._coerce_text(item).strip()
+                for item in preferred
+                if item
+            ).strip()
+            if joined:
+                return joined
+        if isinstance(text, (list, tuple, set)):
+            return " ".join(
+                SentimentEngine._coerce_text(item).strip()
+                for item in text
+                if item
+            ).strip()
+        return str(text)
+
+    @staticmethod
     def _normalize_text(text: str) -> str:
-        normalized = re.sub(r"[^a-z0-9&.+/\-\s]", " ", (text or "").lower())
+        raw_text = SentimentEngine._coerce_text(text)
+        normalized = re.sub(r"[^a-z0-9&.+/\-\s]", " ", raw_text.lower())
         return re.sub(r"\s+", " ", normalized).strip()
 
     @classmethod
@@ -205,6 +239,15 @@ class SentimentEngine:
         Analyze a single headline.
         Returns: {"headline": str, "label": str, "score": float, "scores": dict}
         """
+        text = self._coerce_text(text).strip()
+        if not text:
+            return {
+                "headline": "",
+                "label": "neutral",
+                "score": 0.5,
+                "scores": {"positive": 0.0, "negative": 0.0, "neutral": 1.0},
+            }
+
         model, tokenizer = self._load_model()
 
         inputs = tokenizer(

@@ -137,12 +137,13 @@ class HybridSignalCombiner:
             return (0.50, "NO_DATA")
 
         if not is_anomaly:
-            # Normal volume → neutral, slight tilt to price direction
-            if daily_change_pct > 0:
-                return (0.55, "NORMAL_UP")
-            elif daily_change_pct < 0:
-                return (0.45, "NORMAL_DOWN")
-            return (0.50, "NORMAL")
+            # Fix: Volume < 1.0 is weak, > 1.0 is normal
+            if ratio < 0.8:
+                return (0.45, "VERY_WEAK")
+            elif ratio < 1.0:
+                return (0.48, "WEAK")
+            else:
+                return (0.50, "NORMAL")
 
         # Anomalous volume — direction matters
         if vol_signal in ("HIGH", "EXTREME"):
@@ -319,12 +320,24 @@ class HybridSignalCombiner:
         raw_sent_score = sentiment.get("sector_score", 0.5)
         relevant_count = sentiment.get("relevant_count", 0)
 
-        # ── Step 2: Weighted combination ──
+        # ── Step 2: Dynamic Weighting ──
+        # If <5 relevant headlines, sentiment is noisy. Reduce weight to 5% and give 10% to momentum.
+        if relevant_count < 5:
+            w_mom = 0.50
+            w_tech = 0.25
+            w_vol = 0.20
+            w_sent = 0.05
+        else:
+            w_mom = 0.40
+            w_tech = 0.25
+            w_vol = 0.20
+            w_sent = 0.15
+
         final_score = (
-            momentum_score * 0.40 +
-            tech_score * 0.25 +
-            volume_score * 0.20 +
-            sent_score * 0.15
+            momentum_score * w_mom +
+            tech_score * w_tech +
+            volume_score * w_vol +
+            sent_score * w_sent
         )
 
         # ── Step 3: Market breadth modifier ──
@@ -466,8 +479,8 @@ class HybridSignalCombiner:
         # Composite score
         reasoning.append(
             f"📐 Composite Score: {final_score:.2f} "
-            f"(M:{momentum_score:.2f}×0.4 + T:{tech_score:.2f}×0.25 + "
-            f"V:{volume_score:.2f}×0.2 + S:{sent_score:.2f}×0.15)"
+            f"(M:{momentum_score:.2f}×{w_mom:.2f} + T:{tech_score:.2f}×{w_tech:.2f} + "
+            f"V:{volume_score:.2f}×{w_vol:.2f} + S:{sent_score:.2f}×{w_sent:.2f})"
         )
 
         # Map final_score to confidence (distance from 0.5, normalized)

@@ -500,9 +500,9 @@ RULES:
    - If no stocks are flagged to avoid, say "All stocks show neutral-to-positive momentum."
    - Explain WHY each stock benefits/suffers based on the SPECIFIC mechanism and data provided.
 9. ANTI-HALLUCINATION RULES (CRITICAL):
+   - You are evaluating INTRADAY MOMENTUM. Long-term fundamental analysis is strictly FORBIDDEN.
    - NEVER generate your own fundamental analysis. Use ONLY reasoning data from the hybrid signal.
-   - NEVER speculate about energy costs, capex, margin pressure, or other fundamentals unless that EXACT data is provided.
-   - NEVER say things like "faces energy cost inflation" or "capex pressure" unless those exact phrases appear in the data.
+   - DO NOT USE words like "capex", "margins", "subsidiary", "inflation", or "valuation" unless explicitly present in the provided reasoning data.
    - If the data says a stock is bullish, DO NOT contradict it with your own analysis.
 10. SENTIMENT-PRICE DIVERGENCE: If flagged as DIVERGENCE_BULLISH, explain this as institutional buying
     (smart money buying despite negative headlines). This is a BULLISH signal, not bearish.

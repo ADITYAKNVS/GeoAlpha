@@ -592,14 +592,21 @@ class TechnicalGuardrails:
 
         for r in sorted_bearish:
             # MOMENTUM GATE: Only flag as avoid if technical score is ACTUALLY bearish
+            daily = r.get("daily_change", {})
+            d_chg = daily.get("change_pct", 0.0)
+            
+            # Rule: Protect positive intraday movers from being 'Avoid'
+            # If stock is up > 1%, it cannot be an avoid pick unless it's extremely bearish (<-0.5)
+            if d_chg > 1.0 and r["score"] >= -0.5:
+                continue
+                
             if r["score"] < -0.05 and len(avoid_picks) < 2:
-                daily = r.get("daily_change", {})
                 vol = r.get("volume", {})
                 avoid_picks.append({
                     "name": r["stock_name"],
                     "reason": r["why_bear"],
                     "score": r["score"],
-                    "daily_change": daily.get("change_pct", 0.0),
+                    "daily_change": d_chg,
                     "volume_ratio": vol.get("ratio", 1.0),
                     "rsi": r.get("rsi", 50.0),
                 })

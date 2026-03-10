@@ -537,7 +537,7 @@ Analyze: {sectors_text}"""
     if deep_dive:
         try:
             response = gemini_client.models.generate_content(
-                model="models/gemini-2.5-flash", contents=f"{system_prompt}\n\n{user_prompt}")
+                model="gemini-3.1-flash-lite-preview", contents=f"{system_prompt}\n\n{user_prompt}")
             return response.text
         except Exception as e:
             return f"⚠️ Gemini error: {str(e)}"

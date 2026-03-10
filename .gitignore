@@ -1,0 +1,20 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+dist/
+build/
+
+# Environment & secrets
+.env
+.streamlit/secrets.toml
+
+# System
+.DS_Store
+*.swp
+*.swo
+
+# ML model cache
+*.pt
+*.bin
+*.safetensors

@@ -1,0 +1,10 @@
+streamlit
+yfinance
+requests
+groq
+pytz
+google-genai
+transformers
+torch
+numpy
+plotly

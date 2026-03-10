@@ -1,0 +1,553 @@
+"""
+GeoAlpha Technical Guardrails — Hard-coded market indicators
+============================================================
+Provides RSI, Moving Averages, Volume anomaly detection as
+strict boundaries that the ML model cannot override.
+"""
+
+import yfinance as yf
+import numpy as np
+
+
+# ── Sector → representative tickers mapping ──────────────────
+SECTOR_TICKERS = {
+    "IT":             ["TCS.NS", "INFY.NS", "WIPRO.NS", "HCLTECH.NS"],
+    "Banking":        ["HDFCBANK.NS", "ICICIBANK.NS", "SBIN.NS", "KOTAKBANK.NS"],
+    "Metals":         ["TATASTEEL.NS", "HINDALCO.NS", "JSWSTEEL.NS"],
+    "Oil & Gas":      ["RELIANCE.NS", "ONGC.NS", "BPCL.NS", "HINDPETRO.NS", "IOC.NS"],
+    "Pharma":         ["SUNPHARMA.NS", "DRREDDY.NS", "CIPLA.NS"],
+    "FMCG":           ["HINDUNILVR.NS", "ITC.NS", "NESTLEIND.NS"],
+    "Gold":           ["GOLDBEES.NS"],
+    "Infrastructure": ["LT.NS", "LTIM.NS"],
+}
+
+# Nifty sector index tickers (for sector-level signals)
+SECTOR_INDEX_TICKERS = {
+    "IT":             "^CNXIT",
+    "Banking":        "^NSEBANK",
+    "Metals":         "^CNXMETAL",
+    "Oil & Gas":      "^CNXENERGY",
+    "Pharma":         "^CNXPHARMA",
+    "FMCG":           "^CNXFMCG",
+    "Gold":           "GOLDBEES.NS",
+    "Infrastructure": "^CNXINFRA",
+}
+
+# ── Subsector classification (upstream vs downstream) ─────────
+SUBSECTOR_MAP = {
+    "Oil & Gas": {
+        "upstream": {
+            "tickers": ["ONGC.NS", "OIL.NS"],
+            "label": "Upstream (Exploration & Production)",
+            "crude_impact": "POSITIVE",  # high crude = more revenue
+            "logic": "Higher crude → higher realizations → better revenue",
+        },
+        "downstream": {
+            "tickers": ["BPCL.NS", "HINDPETRO.NS", "IOC.NS"],
+            "label": "Downstream (Refining & Marketing)",
+            "crude_impact": "NEGATIVE",  # high crude = squeezed GRM
+            "logic": "Higher crude → input cost rises → GRM compression → margin pressure",
+        },
+        "integrated": {
+            "tickers": ["RELIANCE.NS"],
+            "label": "Integrated (Refining + Petchem + Retail)",
+            "crude_impact": "MIXED",  # hedged, diversified
+            "logic": "Diversified across refining, petrochemicals, and retail — crude impact is mixed",
+        },
+    },
+    "Metals": {
+        "ferrous": {
+            "tickers": ["TATASTEEL.NS", "JSWSTEEL.NS", "SAIL.NS"],
+            "label": "Ferrous (Steel)",
+            "driver": "China demand + steel HRC prices",
+        },
+        "non_ferrous": {
+            "tickers": ["HINDALCO.NS", "NATIONALUM.NS"],
+            "label": "Non-Ferrous (Aluminium/Copper)",
+            "driver": "LME copper/aluminium prices + energy costs",
+        },
+    },
+}
+
+# ── Stock pick reasoning — WHY each stock benefits/suffers ────
+STOCK_PICK_REASONS = {
+    # Oil & Gas
+    "ONGC.NS":       {"name": "ONGC",        "why_bull": "Largest upstream producer — directly benefits from higher crude realizations",
+                                               "why_bear": "Revenue falls linearly with crude price decline"},
+    "OIL.NS":        {"name": "Oil India",    "why_bull": "Pure-play upstream — crude price increase flows directly to top line",
+                                               "why_bear": "High operating costs + aging fields reduce margin buffer"},
+    "RELIANCE.NS":   {"name": "Reliance",     "why_bull": "Diversified across O2C, retail, Jio — crude impact hedged naturally",
+                                               "why_bear": "Petchem margins under pressure if crude stays elevated"},
+    "BPCL.NS":       {"name": "BPCL",         "why_bull": "Benefits from crude price drop — GRM expands, auto-fuel margins improve",
+                                               "why_bear": "Rising crude compresses gross refining margin (GRM)"},
+    "HINDPETRO.NS":  {"name": "HPCL",         "why_bull": "Marketing margin improvement when crude drops",
+                                               "why_bear": "Most exposed to crude spikes — weakest balance sheet among OMCs"},
+    "IOC.NS":        {"name": "IOC",           "why_bull": "Largest refiner — benefits from stable/falling crude",
+                                               "why_bear": "Government-price-controlled fuel = margin squeeze on crude spike"},
+    # IT
+    "TCS.NS":        {"name": "TCS",           "why_bull": "Market leader — biggest beneficiary of weak INR + strong deal wins",
+                                               "why_bear": "US recession fears → enterprise deal deferrals"},
+    "INFY.NS":       {"name": "Infosys",       "why_bull": "Strong AI/cloud practice — benefits from digital transformation spend",
+                                               "why_bear": "Client concentration risk + Nasdaq weakness"},
+    "WIPRO.NS":      {"name": "Wipro",         "why_bull": "Turnaround story — cost optimization improving margins",
+                                               "why_bear": "Weakest growth among top-4 IT — vulnerable to spending cuts"},
+    "HCLTECH.NS":    {"name": "HCL Tech",      "why_bull": "Strong infrastructure management business — recurring revenue",
+                                               "why_bear": "Product business volatility"},
+    # Banking
+    "HDFCBANK.NS":   {"name": "HDFC Bank",     "why_bull": "Best asset quality — CASA franchise strongest in India",
+                                               "why_bear": "Post-merger deposit mobilization pressure"},
+    "ICICIBANK.NS":  {"name": "ICICI Bank",    "why_bull": "Strong retail loan growth + improving asset quality",
+                                               "why_bear": "Elevated wholesale book exposure"},
+    "SBIN.NS":       {"name": "SBI",           "why_bull": "Largest lender — leads recovery after corrections",
+                                               "why_bear": "PSU governance overhang — but never avoid in downturns"},
+    "KOTAKBANK.NS":  {"name": "Kotak Bank",    "why_bull": "Premium franchise — low NPA, high CASA ratio",
+                                               "why_bear": "Expensive valuations limit upside"},
+    # Metals
+    "TATASTEEL.NS":  {"name": "Tata Steel",    "why_bull": "Vertically integrated — benefits when steel HRC prices rise",
+                                               "why_bear": "Europe operations drag + coking coal cost spikes"},
+    "HINDALCO.NS":   {"name": "Hindalco",      "why_bull": "LME aluminium/copper rally directly boosts realizations",
+                                               "why_bear": "Energy cost inflation + Novelis capex pressure"},
+    "JSWSTEEL.NS":   {"name": "JSW Steel",     "why_bull": "Lowest cost domestic producer — benefits from India infra demand",
+                                               "why_bear": "High debt + import competition from China"},
+    # Pharma
+    "SUNPHARMA.NS":  {"name": "Sun Pharma",    "why_bull": "Specialty portfolio de-risks from generic price erosion",
+                                               "why_bear": "USFDA regulatory overhang"},
+    "DRREDDY.NS":    {"name": "Dr Reddy's",    "why_bull": "Strong US generics pipeline + weak INR tailwind",
+                                               "why_bear": "Product concentration risk"},
+    "CIPLA.NS":      {"name": "Cipla",          "why_bull": "India + emerging markets strength — respiratory portfolio",
+                                               "why_bear": "US business margin pressure"},
+    # FMCG
+    "HINDUNILVR.NS": {"name": "HUL",           "why_bull": "Pricing power + rural recovery benefits volume growth",
+                                               "why_bear": "Input cost inflation + weak rural demand"},
+    "ITC.NS":        {"name": "ITC",            "why_bull": "FMCG business scaling + cigarette pricing power + hotel recovery",
+                                               "why_bear": "ESG concerns on tobacco + conglomerate discount"},
+    "NESTLEIND.NS":  {"name": "Nestle India",  "why_bull": "Premium positioning — resilient margins",
+                                               "why_bear": "Expensive valuations + limited rural penetration"},
+    # Infrastructure
+    "LT.NS":         {"name": "L&T",           "why_bull": "Largest order book — direct beneficiary of govt capex cycle",
+                                               "why_bear": "Execution delays + working capital pressure"},
+}
+
+# ── Sector-specific macro relevance weights ───────────────────
+# What macro factors actually matter for each sector (0.0 = irrelevant, 1.0 = critical)
+SECTOR_MACRO_WEIGHTS = {
+    "IT":             {"nasdaq": 0.6, "usd_inr": 0.8, "crude": 0.1, "opec": 0.0, "china": 0.1, "rbi": 0.1,
+                       "us_10y_yield": 0.15, "tech_spending": 0.9, "ai_capex": 0.9, "outsourcing_demand": 0.8},
+    "Banking":        {"nasdaq": 0.1, "usd_inr": 0.1, "crude": 0.2, "opec": 0.0, "china": 0.1, "rbi": 0.9,
+                       "domestic_bond_yield": 0.9, "credit_growth": 0.8, "us_10y_yield": 0.1},
+    "Metals":         {"nasdaq": 0.0, "usd_inr": 0.3, "crude": 0.1, "opec": 0.0, "china": 0.9, "rbi": 0.1},
+    "Oil & Gas":      {"nasdaq": 0.0, "usd_inr": 0.2, "crude": 1.0, "opec": 0.9, "china": 0.7, "rbi": 0.1},
+    "Pharma":         {"nasdaq": 0.1, "usd_inr": 0.7, "crude": 0.1, "opec": 0.0, "china": 0.1, "rbi": 0.1},
+    "FMCG":           {"nasdaq": 0.0, "usd_inr": 0.3, "crude": 0.3, "opec": 0.1, "china": 0.0, "rbi": 0.2},
+    "Gold":           {"nasdaq": 0.1, "usd_inr": 0.5, "crude": 0.2, "opec": 0.1, "china": 0.1, "rbi": 0.2},
+    "Infrastructure": {"nasdaq": 0.0, "usd_inr": 0.2, "crude": 0.2, "opec": 0.0, "china": 0.1, "rbi": 0.6},
+}
+
+
+class TechnicalGuardrails:
+    """Hard-coded technical analysis engine."""
+
+    def __init__(self, lookback_period: int = 60):
+        self.lookback = f"{lookback_period}d"
+
+    # ── RSI Calculation ───────────────────────────────────────
+    @staticmethod
+    def compute_rsi(closes: np.ndarray, period: int = 14) -> float:
+        """
+        Compute RSI from a close price array.
+        RSI > 70 = overbought (bearish signal)
+        RSI < 30 = oversold (bullish signal)
+        """
+        if len(closes) < period + 1:
+            return 50.0  # neutral default
+
+        deltas = np.diff(closes)
+        gains = np.where(deltas > 0, deltas, 0)
+        losses = np.where(deltas < 0, -deltas, 0)
+
+        avg_gain = np.mean(gains[:period])
+        avg_loss = np.mean(losses[:period])
+
+        if avg_loss == 0:
+            return 100.0
+
+        for i in range(period, len(gains)):
+            avg_gain = (avg_gain * (period - 1) + gains[i]) / period
+            avg_loss = (avg_loss * (period - 1) + losses[i]) / period
+
+        if avg_loss == 0:
+            return 100.0
+
+        rs = avg_gain / avg_loss
+        return round(100.0 - (100.0 / (1.0 + rs)), 2)
+
+    # ── Moving Average Crossover ──────────────────────────────
+    @staticmethod
+    def compute_ma_signal(closes: np.ndarray) -> dict:
+        """
+        20-day vs 50-day MA crossover detection.
+        MA20 > MA50  = bullish (uptrend)
+        MA20 < MA50  = bearish (downtrend)
+        Recent crossover = strong signal
+        """
+        if len(closes) < 50:
+            return {
+                "ma20": 0, "ma50": 0,
+                "crossover": "insufficient_data",
+                "signal": "NEUTRAL", "strength": 0.0
+            }
+
+        ma20 = np.mean(closes[-20:])
+        ma50 = np.mean(closes[-50:])
+
+        # Check for recent crossover (within last 5 days)
+        recent_cross = False
+        if len(closes) >= 55:
+            for i in range(-5, 0):
+                prev_ma20 = np.mean(closes[i - 20:i])
+                prev_ma50 = np.mean(closes[i - 50:i])
+                if (prev_ma20 < prev_ma50 and ma20 > ma50) or \
+                   (prev_ma20 > prev_ma50 and ma20 < ma50):
+                    recent_cross = True
+                    break
+
+        spread_pct = ((ma20 - ma50) / ma50) * 100
+
+        # ── MA Spread Sanity Check ──
+        # Typical spreads: 0-2% = weak, 2-5% = strong, >5% = extreme.
+        # Spreads > 8% are extremely unusual and likely indicate:
+        #   (1) a legitimate extreme trend, or
+        #   (2) data quality issues (stale/adjusted prices)
+        spread_warning = ""
+        if abs(spread_pct) > 8.0:
+            spread_warning = (f"⚠️ EXTREME MA SPREAD ({spread_pct:+.2f}%): "
+                            f"This is unusually large. Verify data quality. "
+                            f"Typical range: ±2-5%. Signal weight reduced.")
+            # Cap the effective spread for scoring purposes
+            spread_pct_effective = 8.0 if spread_pct > 0 else -8.0
+        else:
+            spread_pct_effective = spread_pct
+
+        if ma20 > ma50:
+            signal = "BULLISH"
+            strength = min(1.0, abs(spread_pct_effective) / 5.0)
+            if recent_cross:
+                strength = min(1.0, strength + 0.3)
+        elif ma20 < ma50:
+            signal = "BEARISH"
+            strength = min(1.0, abs(spread_pct_effective) / 5.0)
+            if recent_cross:
+                strength = min(1.0, strength + 0.3)
+        else:
+            signal = "NEUTRAL"
+            strength = 0.0
+
+        return {
+            "ma20": round(ma20, 2),
+            "ma50": round(ma50, 2),
+            "spread_pct": round(spread_pct, 2),
+            "spread_pct_effective": round(spread_pct_effective, 2),
+            "spread_warning": spread_warning,
+            "crossover": "recent_cross" if recent_cross else ("golden" if signal == "BULLISH" else "death" if signal == "BEARISH" else "flat"),
+            "signal": signal,
+            "strength": round(strength, 2),
+        }
+
+    # ── Volume Anomaly Detection ──────────────────────────────
+    @staticmethod
+    def detect_volume_anomaly(volumes: np.ndarray) -> dict:
+        """
+        Flag unusual volume (> 1.5x 20-day average).
+        High volume on down move = institutional selling
+        High volume on up move = institutional buying
+        """
+        if len(volumes) < 21:
+            return {
+                "is_anomaly": False,
+                "ratio": 1.0,
+                "signal": "NORMAL",
+            }
+
+        avg_20 = np.mean(volumes[-21:-1])  # 20-day avg excluding today
+        today_vol = volumes[-1]
+
+        if avg_20 == 0:
+            return {"is_anomaly": False, "ratio": 1.0, "signal": "NORMAL"}
+
+        ratio = today_vol / avg_20
+
+        if ratio > 2.5:
+            signal = "EXTREME"
+        elif ratio > 1.5:
+            signal = "HIGH"
+        elif ratio < 0.5:
+            signal = "LOW"
+        else:
+            signal = "NORMAL"
+
+        return {
+            "is_anomaly": ratio > 1.5 or ratio < 0.5,
+            "ratio": round(ratio, 2),
+            "signal": signal,
+        }
+
+    # ── Daily Change Calculator ───────────────────────────────
+    @staticmethod
+    def compute_daily_change(closes: np.ndarray) -> dict:
+        """Compute today's percentage change and classify volatility."""
+        if len(closes) < 2:
+            return {"change_pct": 0.0, "volatility_class": "normal"}
+
+        change = ((closes[-1] - closes[-2]) / closes[-2]) * 100
+
+        if abs(change) < 1.0:
+            vol_class = "normal"
+        elif abs(change) < 2.0:
+            vol_class = "moderate"
+        else:
+            vol_class = "extreme"
+
+        return {
+            "change_pct": round(change, 2),
+            "volatility_class": vol_class,
+            "direction": "up" if change > 0 else "down" if change < 0 else "flat",
+        }
+
+    # ── Full Technical Analysis for a Ticker ──────────────────
+    def analyze_ticker(self, ticker: str) -> dict:
+        """Run full technical analysis on a single ticker."""
+        try:
+            data = yf.Ticker(ticker).history(period=self.lookback)
+            if len(data) < 5:
+                return self._neutral_result(ticker, "insufficient data")
+
+            closes = data["Close"].values.astype(float)
+            volumes = data["Volume"].values.astype(float)
+
+            rsi = self.compute_rsi(closes)
+            ma_signal = self.compute_ma_signal(closes)
+            volume_info = self.detect_volume_anomaly(volumes)
+            daily = self.compute_daily_change(closes)
+
+            # ── Composite signal ──
+            score = 0.0  # -1.0 (full bearish) to +1.0 (full bullish)
+            reasons = []
+
+            # RSI contribution (weight: 0.30)
+            if rsi > 70:
+                score -= 0.30
+                reasons.append(f"RSI {rsi} — overbought")
+            elif rsi < 30:
+                score += 0.30
+                reasons.append(f"RSI {rsi} — oversold (reversal likely)")
+            else:
+                reasons.append(f"RSI {rsi} — neutral zone")
+
+            # MA crossover contribution (weight: 0.35)
+            if ma_signal["signal"] == "BULLISH":
+                score += 0.35 * ma_signal["strength"]
+                reasons.append(f"MA20 > MA50 (spread {ma_signal['spread_pct']}%) — uptrend")
+            elif ma_signal["signal"] == "BEARISH":
+                score -= 0.35 * ma_signal["strength"]
+                reasons.append(f"MA20 < MA50 (spread {ma_signal['spread_pct']}%) — downtrend")
+            if ma_signal.get("spread_warning"):
+                reasons.append(ma_signal["spread_warning"])
+
+            # ── RSI / MA Contradiction Detection ──
+            # RSI<30 (oversold) + MA20>MA50 (uptrend) rarely co-occur.
+            # This means: sharp pullback within a broader uptrend.
+            # Reduce RSI weight and flag explicitly.
+            if rsi < 30 and ma_signal["signal"] == "BULLISH":
+                score -= 0.15  # Reduce the RSI oversold bullish boost
+                reasons.append(
+                    f"⚠️ RSI/MA CONTRADICTION: RSI {rsi} oversold (bearish momentum) "
+                    f"BUT MA20>MA50 (bullish trend) — indicates sharp pullback in uptrend, "
+                    f"NOT a buy signal. Momentum is recovering, wait for RSI confirmation >40."
+                )
+            elif rsi > 70 and ma_signal["signal"] == "BEARISH":
+                score += 0.15  # Reduce the RSI overbought bearish weight
+                reasons.append(
+                    f"⚠️ RSI/MA CONTRADICTION: RSI {rsi} overbought (bullish momentum) "
+                    f"BUT MA20<MA50 (bearish trend) — indicates a bounce in downtrend, "
+                    f"NOT a sell signal. Risk of further downside remains."
+                )
+
+            # Volume contribution (weight: 0.20)
+            if volume_info["is_anomaly"]:
+                vol_direction = 1 if daily["change_pct"] > 0 else -1
+                score += 0.20 * vol_direction
+                reasons.append(
+                    f"Volume {volume_info['ratio']}x avg — "
+                    f"{'institutional buying' if vol_direction > 0 else 'institutional selling'}"
+                )
+
+            # Daily change contribution (weight: 0.15)
+            if daily["volatility_class"] == "extreme":
+                change_dir = 1 if daily["change_pct"] > 0 else -1
+                score += 0.15 * change_dir
+                reasons.append(f"Extreme move {daily['change_pct']}%")
+
+            # Classify final direction
+            if score > 0.15:
+                direction = "BULLISH"
+            elif score < -0.15:
+                direction = "BEARISH"
+            else:
+                direction = "NEUTRAL"
+
+            confidence = min(1.0, abs(score) / 0.5)
+
+            return {
+                "ticker": ticker,
+                "direction": direction,
+                "confidence": round(confidence, 2),
+                "score": round(score, 3),
+                "rsi": rsi,
+                "ma": ma_signal,
+                "volume": volume_info,
+                "daily_change": daily,
+                "reasons": reasons,
+                "status": "ok",
+            }
+
+        except Exception as e:
+            return self._neutral_result(ticker, str(e))
+
+    # ── Sector-level Technical Analysis ───────────────────────
+    def analyze_sector(self, sector: str) -> dict:
+        """
+        Analyze a sector using its index ticker + component stocks.
+        Returns aggregated technical signal with subsector divergence.
+        """
+        index_ticker = SECTOR_INDEX_TICKERS.get(sector)
+        stock_tickers = SECTOR_TICKERS.get(sector, [])
+
+        # Index-level analysis (primary)
+        index_result = None
+        if index_ticker:
+            index_result = self.analyze_ticker(index_ticker)
+
+        # Stock-level analysis (supporting) — analyze ALL stocks for subsector detection
+        stock_results = []
+        for t in stock_tickers:
+            r = self.analyze_ticker(t)
+            if r["status"] == "ok":
+                # Attach stock reasoning
+                pick_info = STOCK_PICK_REASONS.get(t, {})
+                r["stock_name"] = pick_info.get("name", t.replace(".NS", ""))
+                r["why_bull"] = pick_info.get("why_bull", "Sector leader")
+                r["why_bear"] = pick_info.get("why_bear", "Sector weakness")
+                stock_results.append(r)
+
+        # Combine signals
+        if index_result and index_result["status"] == "ok":
+            primary_direction = index_result["direction"]
+            primary_confidence = index_result["confidence"]
+            primary_score = index_result["score"]
+        elif stock_results:
+            avg_score = np.mean([r["score"] for r in stock_results])
+            primary_score = avg_score
+            if avg_score > 0.15:
+                primary_direction = "BULLISH"
+            elif avg_score < -0.15:
+                primary_direction = "BEARISH"
+            else:
+                primary_direction = "NEUTRAL"
+            primary_confidence = min(1.0, abs(avg_score) / 0.5)
+        else:
+            primary_direction = "NEUTRAL"
+            primary_confidence = 0.3
+            primary_score = 0.0
+
+        # Stock consensus
+        if stock_results:
+            bullish_count = sum(1 for r in stock_results if r["direction"] == "BULLISH")
+            bearish_count = sum(1 for r in stock_results if r["direction"] == "BEARISH")
+            consensus = "SPLIT"
+            if bullish_count == len(stock_results):
+                consensus = "ALL_BULLISH"
+            elif bearish_count == len(stock_results):
+                consensus = "ALL_BEARISH"
+            elif bullish_count > bearish_count:
+                consensus = "MOSTLY_BULLISH"
+            elif bearish_count > bullish_count:
+                consensus = "MOSTLY_BEARISH"
+        else:
+            consensus = "NO_DATA"
+
+        # ── Subsector divergence detection ──
+        subsector_analysis = {}
+        if sector in SUBSECTOR_MAP:
+            for sub_name, sub_info in SUBSECTOR_MAP[sector].items():
+                sub_tickers = sub_info["tickers"]
+                sub_results = [r for r in stock_results if r["ticker"] in sub_tickers]
+                if sub_results:
+                    avg_score = float(np.mean([r["score"] for r in sub_results]))
+                    if avg_score > 0.15:
+                        sub_dir = "BULLISH"
+                    elif avg_score < -0.15:
+                        sub_dir = "BEARISH"
+                    else:
+                        sub_dir = "NEUTRAL"
+                    subsector_analysis[sub_name] = {
+                        "label": sub_info["label"],
+                        "direction": sub_dir,
+                        "score": round(avg_score, 3),
+                        "stocks": [r["stock_name"] for r in sub_results],
+                        "extra": {k: v for k, v in sub_info.items() if k not in ("tickers", "label")},
+                    }
+
+        # Detect divergence
+        has_divergence = False
+        divergence_note = ""
+        if len(subsector_analysis) >= 2:
+            dirs = [v["direction"] for v in subsector_analysis.values()]
+            if "BULLISH" in dirs and "BEARISH" in dirs:
+                has_divergence = True
+                bull_subs = [v["label"] for v in subsector_analysis.values() if v["direction"] == "BULLISH"]
+                bear_subs = [v["label"] for v in subsector_analysis.values() if v["direction"] == "BEARISH"]
+                divergence_note = f"⚠️ SUBSECTOR DIVERGENCE: {', '.join(bull_subs)} bullish vs {', '.join(bear_subs)} bearish"
+
+        # Top picks with reasoning
+        top_picks = []
+        avoid_picks = []
+        for r in sorted(stock_results, key=lambda x: x["score"], reverse=True):
+            if r["score"] > 0.1 and len(top_picks) < 2:
+                top_picks.append({"name": r["stock_name"], "reason": r["why_bull"], "score": r["score"]})
+            elif r["score"] < -0.1 and len(avoid_picks) < 2:
+                avoid_picks.append({"name": r["stock_name"], "reason": r["why_bear"], "score": r["score"]})
+
+        reasons = index_result["reasons"] if index_result and index_result["status"] == "ok" else []
+        if divergence_note:
+            reasons.append(divergence_note)
+
+        return {
+            "sector": sector,
+            "direction": primary_direction,
+            "confidence": round(float(primary_confidence), 2),
+            "score": round(float(primary_score), 3),
+            "index_analysis": index_result,
+            "stock_analyses": stock_results,
+            "stock_consensus": consensus,
+            "subsectors": subsector_analysis,
+            "has_divergence": has_divergence,
+            "top_picks": top_picks,
+            "avoid_picks": avoid_picks,
+            "macro_weights": SECTOR_MACRO_WEIGHTS.get(sector, {}),
+            "reasons": reasons,
+        }
+
+    @staticmethod
+    def _neutral_result(ticker: str, reason: str) -> dict:
+        return {
+            "ticker": ticker,
+            "direction": "NEUTRAL",
+            "confidence": 0.3,
+            "score": 0.0,
+            "rsi": 50.0,
+            "ma": {"signal": "NEUTRAL", "strength": 0.0, "ma20": 0, "ma50": 0, "spread_pct": 0, "crossover": "N/A"},
+            "volume": {"is_anomaly": False, "ratio": 1.0, "signal": "NORMAL"},
+            "daily_change": {"change_pct": 0.0, "volatility_class": "normal", "direction": "flat"},
+            "reasons": [f"Data unavailable: {reason}"],
+            "status": "error",
+        }

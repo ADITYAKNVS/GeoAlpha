@@ -57,35 +57,65 @@ class HybridSignalCombiner:
       ≤ 0.35  → 🔴 Strong Avoid
     """
 
-    # ── Momentum Scoring ──────────────────────────────────────
+    # ── Momentum Scoring ──────────────────────────────────
     @staticmethod
-    def compute_momentum_score(daily_change_pct: float) -> tuple[float, str]:
+    def _daily_to_score(change_pct: float) -> float:
+        """Convert a single % change to 0.0–1.0 score."""
+        if change_pct >= 3.0:   return 0.95
+        elif change_pct >= 2.0: return 0.85
+        elif change_pct >= 1.0: return 0.70
+        elif change_pct >= 0.5: return 0.58
+        elif change_pct >= -0.5: return 0.50
+        elif change_pct >= -1.0: return 0.42
+        elif change_pct >= -2.0: return 0.30
+        elif change_pct >= -3.0: return 0.15
+        else: return 0.05
+
+    @staticmethod
+    def compute_momentum_score(
+        daily_change_pct: float,
+        weekly_change_pct: float = 0.0,
+        ma_direction: str = "NEUTRAL",
+    ) -> tuple[float, str]:
         """
-        Convert daily % change into a 0.0–1.0 momentum score.
-        Price action is the PRIMARY signal.
+        v2.1: Multi-timeframe momentum scoring.
+        Blends daily (40%) + weekly (30%) + MA trend (30%).
+        Reduces false signals from single-day spikes.
 
         Returns: (score, label)
         """
-        if daily_change_pct >= 3.0:
-            return (0.95, "STRONG_BULLISH")
-        elif daily_change_pct >= 2.0:
-            return (0.85, "BULLISH")
-        elif daily_change_pct >= 1.0:
-            return (0.70, "MODERATE_BULLISH")
-        elif daily_change_pct >= 0.5:
-            return (0.58, "LEAN_BULLISH")
-        elif daily_change_pct >= -0.5:
-            return (0.50, "NEUTRAL")
-        elif daily_change_pct >= -1.0:
-            return (0.42, "LEAN_BEARISH")
-        elif daily_change_pct >= -2.0:
-            return (0.30, "MODERATE_BEARISH")
-        elif daily_change_pct >= -3.0:
-            return (0.15, "BEARISH")
-        else:
-            return (0.05, "STRONG_BEARISH")
+        # Daily component
+        daily_score = HybridSignalCombiner._daily_to_score(daily_change_pct)
 
-    # ── Volume Scoring ────────────────────────────────────────
+        # Weekly component (5-day change)
+        weekly_score = HybridSignalCombiner._daily_to_score(weekly_change_pct / 2.0)
+        # Divide by 2 because weekly moves are typically 2x daily
+
+        # MA trend component
+        if ma_direction == "BULLISH":
+            ma_score = 0.70
+        elif ma_direction == "BEARISH":
+            ma_score = 0.30
+        else:
+            ma_score = 0.50
+
+        # Blend: 40% daily + 30% weekly + 30% MA trend
+        score = daily_score * 0.40 + weekly_score * 0.30 + ma_score * 0.30
+        score = max(0.0, min(1.0, score))
+
+        # Label
+        if score >= 0.80: label = "STRONG_BULLISH"
+        elif score >= 0.65: label = "BULLISH"
+        elif score >= 0.55: label = "MODERATE_BULLISH"
+        elif score >= 0.52: label = "LEAN_BULLISH"
+        elif score >= 0.48: label = "NEUTRAL"
+        elif score >= 0.42: label = "LEAN_BEARISH"
+        elif score >= 0.35: label = "MODERATE_BEARISH"
+        elif score >= 0.20: label = "BEARISH"
+        else: label = "STRONG_BEARISH"
+
+        return (round(score, 3), label)
+    # ── Volume Scoring ──────────────────────────────────────
     @staticmethod
     def compute_volume_score(
         volume_data: dict,
@@ -93,14 +123,18 @@ class HybridSignalCombiner:
     ) -> tuple[float, str]:
         """
         Convert volume anomaly + price direction into a 0.0–1.0 score.
-        High volume confirms the price direction (bullish or bearish).
-        Low volume weakens the signal.
+        v2.1: Handles NO_DATA from sector indices gracefully.
 
         Returns: (score, label)
         """
         ratio = volume_data.get("ratio", 1.0)
         is_anomaly = volume_data.get("is_anomaly", False)
         vol_signal = volume_data.get("signal", "NORMAL")
+        data_valid = volume_data.get("data_valid", True)
+
+        # FIX v2.1: If volume data is missing/invalid, return neutral
+        if not data_valid or vol_signal == "NO_DATA":
+            return (0.50, "NO_DATA")
 
         if not is_anomaly:
             # Normal volume → neutral, slight tilt to price direction
@@ -113,17 +147,14 @@ class HybridSignalCombiner:
         # Anomalous volume — direction matters
         if vol_signal in ("HIGH", "EXTREME"):
             if daily_change_pct > 0.5:
-                # High volume + price up = institutional BUYING
                 score = min(0.95, 0.70 + (ratio - 1.5) * 0.10)
                 return (score, "INSTITUTIONAL_BUYING")
             elif daily_change_pct < -0.5:
-                # High volume + price down = institutional SELLING
                 score = max(0.05, 0.30 - (ratio - 1.5) * 0.10)
                 return (score, "INSTITUTIONAL_SELLING")
             else:
                 return (0.50, "HIGH_VOL_FLAT")
         elif vol_signal == "LOW":
-            # Low volume → weak conviction, pull toward neutral
             return (0.50, "LOW_CONVICTION")
 
         return (0.50, "NORMAL")
@@ -156,9 +187,14 @@ class HybridSignalCombiner:
         else:
             label = raw_label
 
-        # Low relevance count → push sentiment toward neutral
+        # Low relevance count → drastically reduce sentiment influence
+        # v2.1: <5 headlines is not statistically meaningful
         if relevant_count < 2:
             return (0.50, "INSUFFICIENT_DATA")
+        elif relevant_count < 5:
+            # Partial data: pull heavily toward neutral
+            # Still detect divergence but with reduced magnitude
+            pass  # continue but scores below will be dampened
 
         # ── Sentiment-Price Divergence Detection ──
         # This is the KEY fix: divergence is a SIGNAL, not noise
@@ -253,15 +289,29 @@ class HybridSignalCombiner:
         reasoning = []
 
         # ── Step 1: Compute component scores ──
-        momentum_score, momentum_label = self.compute_momentum_score(daily_change_pct)
+
+        # Get weekly change and MA direction from technical data for multi-timeframe momentum
+        index_analysis = technical.get("index_analysis") or {}
+        weekly_change = index_analysis.get("weekly_change", 0.0)
+        # If index doesn't have weekly_change, try stock average
+        if weekly_change == 0.0:
+            stock_analyses = technical.get("stock_analyses", [])
+            if stock_analyses:
+                weekly_changes = [s.get("weekly_change", 0.0) for s in stock_analyses if s.get("weekly_change", 0.0) != 0.0]
+                if weekly_changes:
+                    weekly_change = sum(weekly_changes) / len(weekly_changes)
+        ma_direction = index_analysis.get("ma", {}).get("signal", "NEUTRAL")
+
+        momentum_score, momentum_label = self.compute_momentum_score(
+            daily_change_pct, weekly_change, ma_direction
+        )
 
         tech_score, tech_label = self.compute_technical_score(technical)
         tech_conf = technical.get("confidence", 0.3)
         tech_reasons = technical.get("reasons", [])
 
         # Get volume data from technical analysis (sector-level)
-        index_analysis = technical.get("index_analysis") or {}
-        volume_data = index_analysis.get("volume", {"ratio": 1.0, "is_anomaly": False, "signal": "NORMAL"})
+        volume_data = index_analysis.get("volume", {"ratio": 1.0, "is_anomaly": False, "signal": "NORMAL", "data_valid": True})
         volume_score, volume_label = self.compute_volume_score(volume_data, daily_change_pct)
 
         sent_score, sent_label = self.compute_sentiment_score(sentiment, daily_change_pct)

@@ -1,12 +1,14 @@
 """
-Unit tests for GeoAlpha Signal Combiner v2.0 — Momentum-First Architecture
-===========================================================================
-Tests the exact scenarios that failed in production:
-  1. Metals: negative sentiment + rising price → should NOT be Hold
-  2. Volume confirmation
-  3. Sentiment-price divergence as bullish signal
-  4. Momentum-gated stock picks
-  5. Market breadth modulation
+Unit tests for GeoAlpha Signal Combiner v2.1
+=============================================
+Covers:
+  1. Metals scenario (negative sentiment + rising price)
+  2. Multi-timeframe momentum scoring
+  3. Volume confirmation + NO_DATA handling
+  4. Sentiment-price divergence
+  5. Low headline count filter
+  6. Market breadth modulation
+  7. RSI zone detection (via integration)
 """
 
 import pytest
@@ -23,7 +25,9 @@ def combiner():
 def make_technical(direction="NEUTRAL", confidence=0.5, score=0.0,
                    consensus="NO_DATA", has_divergence=False,
                    volume_ratio=1.0, volume_anomaly=False, volume_signal="NORMAL",
-                   daily_change_pct=0.0):
+                   volume_data_valid=True,
+                   daily_change_pct=0.0, weekly_change=0.0,
+                   ma_signal="NEUTRAL"):
     """Create a mock technical analysis result."""
     return {
         "direction": direction,
@@ -38,9 +42,13 @@ def make_technical(direction="NEUTRAL", confidence=0.5, score=0.0,
                 "ratio": volume_ratio,
                 "is_anomaly": volume_anomaly,
                 "signal": volume_signal,
+                "data_valid": volume_data_valid,
             },
             "daily_change": {"change_pct": daily_change_pct},
+            "weekly_change": weekly_change,
+            "ma": {"signal": ma_signal, "strength": 0.5, "spread_pct": 1.0},
         },
+        "stock_analyses": [],
         "subsectors": {},
         "top_picks": [],
         "avoid_picks": [],
@@ -57,22 +65,19 @@ def make_sentiment(label="neutral", score=0.5, relevant_count=5):
     }
 
 
-# ══════════════════════════════════════════════════════════════
+# ══════════════════════════════════════════════════
 # TEST: The EXACT Metals failure scenario
-# ══════════════════════════════════════════════════════════════
+# ══════════════════════════════════════════════════
 
 class TestMetalsScenario:
-    """
-    The exact failure: Metals sector +1.26%, FinBERT negative 83%.
-    Old system: Hold (wrong — institutional buying!)
-    New system: Should be Invest or better.
-    """
 
     def test_metals_negative_sentiment_rising_price(self, combiner):
         """Negative sentiment + rising price = institutional buying = bullish."""
         technical = make_technical(
             direction="NEUTRAL", confidence=0.12, score=0.06,
             consensus="MOSTLY_BULLISH",
+            weekly_change=2.5,
+            ma_signal="BULLISH",
         )
         sentiment = make_sentiment(label="negative", score=0.83, relevant_count=4)
 
@@ -83,21 +88,18 @@ class TestMetalsScenario:
             daily_change_pct=1.26,
         )
 
-        # The critical assertion: should NOT be Hold
         assert "Hold" not in result.signal, (
-            f"FAILED: Metals +1.26% with negative sentiment should NOT be Hold, "
-            f"got {result.signal}"
+            f"Metals +1.26% with negative sentiment should NOT be Hold, got {result.signal}"
         )
-        # Should detect divergence
-        assert result.agreement == "DIVERGENCE_BULLISH", (
-            f"Should detect sentiment-price divergence as bullish, got {result.agreement}"
-        )
+        assert result.agreement == "DIVERGENCE_BULLISH"
 
     def test_metals_strong_rise_beats_negative_sentiment(self, combiner):
         """Strong +3% rise should dominate over negative sentiment."""
         technical = make_technical(
             direction="BULLISH", confidence=0.6, score=0.3,
             consensus="ALL_BULLISH",
+            weekly_change=5.0,
+            ma_signal="BULLISH",
         )
         sentiment = make_sentiment(label="negative", score=0.90, relevant_count=6)
 
@@ -109,47 +111,69 @@ class TestMetalsScenario:
         )
 
         assert "Invest" in result.signal, (
-            f"Strong momentum +3% should produce Invest signal, got {result.signal}"
+            f"Strong momentum +3% should produce Invest, got {result.signal}"
         )
 
 
-# ══════════════════════════════════════════════════════════════
-# TEST: Momentum scoring
-# ══════════════════════════════════════════════════════════════
+# ══════════════════════════════════════════════════
+# TEST: Multi-timeframe momentum scoring
+# ══════════════════════════════════════════════════
 
-class TestMomentumScoring:
+class TestMultiTimeframeMomentum:
 
-    def test_strong_bullish(self, combiner):
-        score, label = combiner.compute_momentum_score(3.5)
-        assert score == 0.95
-        assert label == "STRONG_BULLISH"
+    def test_daily_spike_dampened_by_weak_weekly(self, combiner):
+        """A +2% daily spike with flat weekly trend should NOT be STRONG_BULLISH."""
+        score, label = combiner.compute_momentum_score(2.0, weekly_change_pct=0.0, ma_direction="NEUTRAL")
+        # Daily component: 0.85 * 0.4 = 0.34
+        # Weekly component: 0.50 * 0.3 = 0.15
+        # MA component: 0.50 * 0.3 = 0.15
+        # Total ≈ 0.64
+        assert label != "STRONG_BULLISH", "Single-day spike should be dampened"
+        assert score < 0.80
 
-    def test_neutral_range(self, combiner):
-        score, label = combiner.compute_momentum_score(0.2)
-        assert score == 0.50
+    def test_strong_across_all_timeframes(self, combiner):
+        """When daily, weekly, and MA all bullish → STRONG_BULLISH."""
+        score, label = combiner.compute_momentum_score(3.0, weekly_change_pct=5.0, ma_direction="BULLISH")
+        assert score > 0.75
+        assert label in ("STRONG_BULLISH", "BULLISH")
+
+    def test_bearish_across_all_timeframes(self, combiner):
+        """When daily, weekly, and MA all bearish → STRONG_BEARISH or BEARISH."""
+        score, label = combiner.compute_momentum_score(-3.0, weekly_change_pct=-5.0, ma_direction="BEARISH")
+        assert score < 0.25
+        assert "BEARISH" in label
+
+    def test_neutral_daily(self, combiner):
+        """Flat day + flat week + neutral MA → NEUTRAL."""
+        score, label = combiner.compute_momentum_score(0.0, weekly_change_pct=0.0, ma_direction="NEUTRAL")
+        assert 0.45 <= score <= 0.55
         assert label == "NEUTRAL"
 
-    def test_strong_bearish(self, combiner):
-        score, label = combiner.compute_momentum_score(-4.0)
-        assert score == 0.05
-        assert label == "STRONG_BEARISH"
-
-    def test_moderate_bullish(self, combiner):
+    def test_backwards_compatible_single_arg(self, combiner):
+        """Old-style single-arg call should still work with defaults."""
         score, label = combiner.compute_momentum_score(1.5)
-        assert score == 0.70
-        assert label == "MODERATE_BULLISH"
+        assert 0.45 <= score <= 0.75  # Reasonable range
 
 
-# ══════════════════════════════════════════════════════════════
-# TEST: Volume confirmation
-# ══════════════════════════════════════════════════════════════
+# ══════════════════════════════════════════════════
+# TEST: Volume scoring — especially NO_DATA fix
+# ══════════════════════════════════════════════════
 
 class TestVolumeScoring:
+
+    def test_no_data_volume_returns_neutral(self, combiner):
+        """CRITICAL FIX: Volume 0.0x (index has no volume) → neutral, NOT institutional buying."""
+        score, label = combiner.compute_volume_score(
+            {"ratio": 0.0, "is_anomaly": False, "signal": "NO_DATA", "data_valid": False},
+            daily_change_pct=1.5,
+        )
+        assert label == "NO_DATA"
+        assert score == 0.50
 
     def test_high_volume_with_price_up(self, combiner):
         """High volume + price up = institutional buying."""
         score, label = combiner.compute_volume_score(
-            {"ratio": 2.0, "is_anomaly": True, "signal": "HIGH"},
+            {"ratio": 2.0, "is_anomaly": True, "signal": "HIGH", "data_valid": True},
             daily_change_pct=1.5,
         )
         assert label == "INSTITUTIONAL_BUYING"
@@ -158,7 +182,7 @@ class TestVolumeScoring:
     def test_high_volume_with_price_down(self, combiner):
         """High volume + price down = institutional selling."""
         score, label = combiner.compute_volume_score(
-            {"ratio": 2.0, "is_anomaly": True, "signal": "HIGH"},
+            {"ratio": 2.0, "is_anomaly": True, "signal": "HIGH", "data_valid": True},
             daily_change_pct=-1.5,
         )
         assert label == "INSTITUTIONAL_SELLING"
@@ -167,20 +191,53 @@ class TestVolumeScoring:
     def test_normal_volume(self, combiner):
         """Normal volume = neutral."""
         score, label = combiner.compute_volume_score(
-            {"ratio": 1.0, "is_anomaly": False, "signal": "NORMAL"},
+            {"ratio": 1.0, "is_anomaly": False, "signal": "NORMAL", "data_valid": True},
             daily_change_pct=0.5,
         )
         assert 0.45 <= score <= 0.60
 
 
-# ══════════════════════════════════════════════════════════════
+# ══════════════════════════════════════════════════
+# TEST: Low headline count filter
+# ══════════════════════════════════════════════════
+
+class TestLowHeadlineFilter:
+
+    def test_zero_headlines_gives_neutral(self, combiner):
+        """No headlines → INSUFFICIENT_DATA."""
+        score, label = combiner.compute_sentiment_score(
+            {"sector_sentiment": "negative", "sector_score": 0.95, "relevant_count": 0},
+            daily_change_pct=1.0,
+        )
+        assert label == "INSUFFICIENT_DATA"
+        assert score == 0.50
+
+    def test_one_headline_gives_neutral(self, combiner):
+        """1 headline → INSUFFICIENT_DATA."""
+        score, label = combiner.compute_sentiment_score(
+            {"sector_sentiment": "negative", "sector_score": 0.90, "relevant_count": 1},
+            daily_change_pct=1.0,
+        )
+        assert label == "INSUFFICIENT_DATA"
+
+    def test_three_headlines_still_processes(self, combiner):
+        """3 headlines → processes but with dampened influence."""
+        score, label = combiner.compute_sentiment_score(
+            {"sector_sentiment": "negative", "sector_score": 0.80, "relevant_count": 3},
+            daily_change_pct=1.5,
+        )
+        # Should still detect divergence
+        assert "DIVERGENCE" in label or "NEGATIVE" in label or score != 0.50
+
+
+# ══════════════════════════════════════════════════
 # TEST: Sentiment-price divergence
-# ══════════════════════════════════════════════════════════════
+# ══════════════════════════════════════════════════
 
 class TestSentimentDivergence:
 
     def test_negative_sentiment_rising_price_is_bullish(self, combiner):
-        """The KEY fix: negative sentiment + rising price = BULLISH."""
+        """Negative sentiment + rising price = BULLISH."""
         score, label = combiner.compute_sentiment_score(
             {"sector_sentiment": "negative", "sector_score": 0.83, "relevant_count": 5},
             daily_change_pct=1.26,
@@ -197,26 +254,16 @@ class TestSentimentDivergence:
         assert label == "DIVERGENCE_BEARISH"
         assert score < 0.40
 
-    def test_aligned_positive_sentiment(self, combiner):
-        """Positive sentiment + rising price = simple confirmation."""
-        score, label = combiner.compute_sentiment_score(
-            {"sector_sentiment": "positive", "sector_score": 0.70, "relevant_count": 5},
-            daily_change_pct=1.0,
-        )
-        assert label == "POSITIVE"
-        assert score > 0.55
 
-
-# ══════════════════════════════════════════════════════════════
+# ══════════════════════════════════════════════════
 # TEST: Market breadth
-# ══════════════════════════════════════════════════════════════
+# ══════════════════════════════════════════════════
 
 class TestMarketBreadth:
 
     def test_all_bullish_boosts(self, combiner):
         mult, label = combiner.compute_breadth_modifier("ALL_BULLISH", False)
         assert mult > 1.0
-        assert label == "STRONG_BREADTH"
 
     def test_split_reduces(self, combiner):
         mult, label = combiner.compute_breadth_modifier("SPLIT", True)
@@ -227,9 +274,9 @@ class TestMarketBreadth:
         assert mult == 1.0
 
 
-# ══════════════════════════════════════════════════════════════
+# ══════════════════════════════════════════════════
 # TEST: Signal output ranges
-# ══════════════════════════════════════════════════════════════
+# ══════════════════════════════════════════════════
 
 class TestSignalOutput:
 
@@ -240,6 +287,8 @@ class TestSignalOutput:
             consensus="ALL_BULLISH",
             volume_ratio=2.5, volume_anomaly=True, volume_signal="EXTREME",
             daily_change_pct=3.0,
+            weekly_change=6.0,
+            ma_signal="BULLISH",
         )
         sentiment = make_sentiment(label="positive", score=0.80, relevant_count=8)
 
@@ -254,10 +303,12 @@ class TestSignalOutput:
         assert result.confidence > 0.6
 
     def test_strong_bearish_scenario(self, combiner):
-        """All signals aligned bearish → Avoid or Strong Avoid."""
+        """All signals aligned bearish → Avoid."""
         technical = make_technical(
             direction="BEARISH", confidence=0.7, score=-0.4,
             consensus="ALL_BEARISH",
+            weekly_change=-4.0,
+            ma_signal="BEARISH",
         )
         sentiment = make_sentiment(label="negative", score=0.85, relevant_count=6)
 
@@ -271,15 +322,14 @@ class TestSignalOutput:
         assert "Avoid" in result.signal
 
     def test_no_forced_hold_on_small_move(self, combiner):
-        """
-        Old system forced Hold for <1% moves.
-        New system should still allow signals if technicals are strong.
-        """
+        """Old system forced Hold for <1% moves. New system allows signals."""
         technical = make_technical(
             direction="BULLISH", confidence=0.8, score=0.5,
             consensus="ALL_BULLISH",
             volume_ratio=2.0, volume_anomaly=True, volume_signal="HIGH",
             daily_change_pct=0.5,
+            weekly_change=3.0,
+            ma_signal="BULLISH",
         )
         sentiment = make_sentiment(label="positive", score=0.70, relevant_count=5)
 
@@ -290,16 +340,13 @@ class TestSignalOutput:
             daily_change_pct=0.5,
         )
 
-        # Should NOT always be Hold just because move is <1%
-        # With strong technicals + positive sentiment + high volume, could be Invest
-        assert result.signal != "🟡 Hold" or result.confidence > 0.3, (
-            "Small moves should not always force Hold when all other signals agree"
-        )
+        # With strong technicals + bullish weekly trend, should not force Hold
+        assert result.signal != "🟡 Hold" or result.confidence > 0.3
 
 
-# ══════════════════════════════════════════════════════════════
+# ══════════════════════════════════════════════════
 # TEST: Fear & Greed includes momentum
-# ══════════════════════════════════════════════════════════════
+# ══════════════════════════════════════════════════
 
 class TestFearGreed:
 

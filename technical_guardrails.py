@@ -260,18 +260,22 @@ class TechnicalGuardrails:
         Flag unusual volume (> 1.5x 20-day average).
         High volume on down move = institutional selling
         High volume on up move = institutional buying
+
+        FIX v2.1: Handles zero-volume data (sector indices don't have volume).
         """
         if len(volumes) < 21:
             return {
                 "is_anomaly": False,
                 "ratio": 1.0,
                 "signal": "NORMAL",
-                "data_valid": False,
+                "data_valid": len(volumes) >= 5,
             }
 
         avg_20 = np.mean(volumes[-21:-1])  # 20-day avg excluding today
         today_vol = volumes[-1]
 
+        # FIX: Sector indices (^CNXMETAL etc.) return 0 volume
+        # Flag as invalid so combiner can fall back to stock-level volume
         if avg_20 == 0 or today_vol == 0:
             return {
                 "is_anomaly": False,
@@ -286,13 +290,17 @@ class TechnicalGuardrails:
             signal = "EXTREME"
         elif ratio > 1.5:
             signal = "HIGH"
-        elif ratio < 0.5:
-            signal = "LOW"
+        elif ratio >= 1.2:
+            signal = "ABOVE_AVERAGE"
+        elif ratio < 0.8:
+            signal = "VERY_WEAK"
+        elif ratio < 1.0:
+            signal = "WEAK"
         else:
             signal = "NORMAL"
 
         return {
-            "is_anomaly": ratio > 1.5 or ratio < 0.5,
+            "is_anomaly": ratio > 1.2 or ratio < 1.0,  # 1.2+ and <1.0 are anomalies
             "ratio": round(ratio, 2),
             "signal": signal,
             "data_valid": True,
@@ -320,18 +328,15 @@ class TechnicalGuardrails:
             "direction": "up" if change > 0 else "down" if change < 0 else "flat",
         }
 
+    # ── Weekly Change Calculator ────────────────────────────────
     @staticmethod
     def compute_weekly_change(closes: np.ndarray) -> float:
-        """Compute 5-session percentage change for trend confirmation."""
+        """
+        v2.1: Compute 5-day (weekly) % change for multi-timeframe momentum.
+        """
         if len(closes) < 6:
             return 0.0
-
-        base = closes[-6]
-        if base == 0:
-            return 0.0
-
-        change = ((closes[-1] - base) / base) * 100
-        return round(change, 2)
+        return round(((closes[-1] - closes[-6]) / closes[-6]) * 100, 2)
 
     # ── Full Technical Analysis for a Ticker ──────────────────
     def analyze_ticker(self, ticker: str) -> dict:
@@ -355,12 +360,19 @@ class TechnicalGuardrails:
             reasons = []
 
             # RSI contribution (weight: 0.30)
+            # v2.1: Expanded zones — 30-40 lean bearish, 60-70 lean bullish
             if rsi > 70:
                 score -= 0.30
                 reasons.append(f"RSI {rsi} — overbought")
+            elif rsi > 60:
+                score -= 0.10
+                reasons.append(f"RSI {rsi} — elevated (approaching overbought)")
             elif rsi < 30:
                 score += 0.30
                 reasons.append(f"RSI {rsi} — oversold (reversal likely)")
+            elif rsi < 40:
+                score += 0.10
+                reasons.append(f"RSI {rsi} — weak (near oversold)")
             else:
                 reasons.append(f"RSI {rsi} — neutral zone")
 
@@ -375,32 +387,29 @@ class TechnicalGuardrails:
                 reasons.append(ma_signal["spread_warning"])
 
             # ── RSI / MA Contradiction Detection ──
-            # RSI<30 (oversold) + MA20>MA50 (uptrend) rarely co-occur.
-            # This means: sharp pullback within a broader uptrend.
-            # Reduce RSI weight and flag explicitly.
             if rsi < 30 and ma_signal["signal"] == "BULLISH":
-                score -= 0.15  # Reduce the RSI oversold bullish boost
+                score -= 0.15
                 reasons.append(
-                    f"⚠️ RSI/MA CONTRADICTION: RSI {rsi} oversold (bearish momentum) "
-                    f"BUT MA20>MA50 (bullish trend) — indicates sharp pullback in uptrend, "
-                    f"NOT a buy signal. Momentum is recovering, wait for RSI confirmation >40."
+                    f"⚠️ RSI/MA CONTRADICTION: RSI {rsi} oversold "
+                    f"BUT MA20>MA50 — sharp pullback in uptrend."
                 )
             elif rsi > 70 and ma_signal["signal"] == "BEARISH":
-                score += 0.15  # Reduce the RSI overbought bearish weight
+                score += 0.15
                 reasons.append(
-                    f"⚠️ RSI/MA CONTRADICTION: RSI {rsi} overbought (bullish momentum) "
-                    f"BUT MA20<MA50 (bearish trend) — indicates a bounce in downtrend, "
-                    f"NOT a sell signal. Risk of further downside remains."
+                    f"⚠️ RSI/MA CONTRADICTION: RSI {rsi} overbought "
+                    f"BUT MA20<MA50 — bounce in downtrend."
                 )
 
             # Volume contribution (weight: 0.20)
-            if volume_info["is_anomaly"]:
+            if volume_info.get("data_valid", True) and volume_info["is_anomaly"]:
                 vol_direction = 1 if daily["change_pct"] > 0 else -1
                 score += 0.20 * vol_direction
                 reasons.append(
                     f"Volume {volume_info['ratio']}x avg — "
                     f"{'institutional buying' if vol_direction > 0 else 'institutional selling'}"
                 )
+            elif not volume_info.get("data_valid", True):
+                reasons.append("Volume data unavailable for this index")
 
             # Daily change contribution (weight: 0.15)
             if daily["volatility_class"] == "extreme":
@@ -460,6 +469,43 @@ class TechnicalGuardrails:
                 r["why_bull"] = pick_info.get("why_bull", "Sector leader")
                 r["why_bear"] = pick_info.get("why_bear", "Sector weakness")
                 stock_results.append(r)
+
+        # ── v2.1: Aggregate volume from stocks if index has no volume ──
+        # Sector indices (^CNXMETAL etc.) return 0 volume.
+        # Fall back to average of stock-level volume ratios.
+        aggregated_volume = None
+        if index_result and index_result.get("status") == "ok":
+            idx_vol = index_result.get("volume", {})
+            if not idx_vol.get("data_valid", True):
+                # Index has no volume data — aggregate from stocks
+                valid_vols = [
+                    r["volume"] for r in stock_results
+                    if r.get("volume", {}).get("data_valid", True)
+                ]
+                if valid_vols:
+                    avg_ratio = float(np.mean([v["ratio"] for v in valid_vols]))
+                    any_anomaly = any(v["is_anomaly"] for v in valid_vols)
+                    if avg_ratio > 2.5:
+                        agg_signal = "EXTREME"
+                    elif avg_ratio > 1.5:
+                        agg_signal = "HIGH"
+                    elif avg_ratio >= 1.2:
+                        agg_signal = "ABOVE_AVERAGE"
+                    elif avg_ratio < 0.8:
+                        agg_signal = "VERY_WEAK"
+                    elif avg_ratio < 1.0:
+                        agg_signal = "WEAK"
+                    else:
+                        agg_signal = "NORMAL"
+                    aggregated_volume = {
+                        "ratio": round(avg_ratio, 2),
+                        "is_anomaly": any_anomaly,
+                        "signal": agg_signal,
+                        "data_valid": True,
+                        "source": "stock_aggregate",
+                    }
+                    # Patch the index result so combiner sees correct volume
+                    index_result["volume"] = aggregated_volume
 
         # Combine signals
         if index_result and index_result["status"] == "ok":
@@ -530,18 +576,91 @@ class TechnicalGuardrails:
                 bear_subs = [v["label"] for v in subsector_analysis.values() if v["direction"] == "BEARISH"]
                 divergence_note = f"⚠️ SUBSECTOR DIVERGENCE: {', '.join(bull_subs)} bullish vs {', '.join(bear_subs)} bearish"
 
-        # Top picks with reasoning
+        # ── Momentum-aware stock picks ──
+        # v2.0: Stock picks MUST pass a momentum gate.
+        # A stock with bullish technical score should NEVER be in avoid list.
+        # A stock with bearish technical score should NEVER be in top picks.
+        
+        # v2.7: Top picks must also OUTPERFORM the aggregate sector change and be GREEN.
+        if stock_results:
+            sector_avg_change = np.mean([r.get("daily_change", {}).get("change_pct", 0.0) for r in stock_results])
+        else:
+            sector_avg_change = 0.0
+            
         top_picks = []
         avoid_picks = []
-        for r in sorted(stock_results, key=lambda x: x["score"], reverse=True):
-            if r["score"] > 0.1 and len(top_picks) < 2:
-                top_picks.append({"name": r["stock_name"], "reason": r["why_bull"], "score": r["score"]})
-            elif r["score"] < -0.1 and len(avoid_picks) < 2:
-                avoid_picks.append({"name": r["stock_name"], "reason": r["why_bear"], "score": r["score"]})
+        sorted_bullish = sorted(stock_results, key=lambda x: x["score"], reverse=True)
+        sorted_bearish = sorted(stock_results, key=lambda x: x["score"])
+
+        for r in sorted_bullish:
+            if r["score"] > 0.05 and len(top_picks) < 2:
+                daily = r.get("daily_change", {})
+                vol = r.get("volume", {})
+                chg = daily.get("change_pct", 0.0)
+                v_ratio = vol.get("ratio", 1.0)
+                
+                # Rule: Protect against underperforming / red stocks being labeled 'Top Picks'
+                if chg <= 0.0 or chg < sector_avg_change:
+                    continue
+                
+                # Dynamic technical reason instead of hardcoded fundamentals
+                if v_ratio > 1.2:
+                    reason = f"Strong price/volume confirmation ({v_ratio:.1f}x avg volume)"
+                elif chg > 1.5:
+                    reason = "Strong intraday momentum"
+                else:
+                    reason = "Positive technical structure"
+                    
+                top_picks.append({
+                    "name": r["stock_name"],
+                    "reason": reason,
+                    "score": r["score"],
+                    "daily_change": daily.get("change_pct", 0.0),
+                    "volume_ratio": vol.get("ratio", 1.0),
+                    "rsi": r.get("rsi", 50.0),
+                })
+
+        for r in sorted_bearish:
+            # MOMENTUM GATE: Only flag as avoid if technical score is ACTUALLY bearish
+            daily = r.get("daily_change", {})
+            d_chg = daily.get("change_pct", 0.0)
+            
+            # Rule: Protect ALL positive intraday movers from being 'Avoid'
+            # If stock is green (> 0%), never flag as avoid for intraday.
+            if d_chg > 0.0:
+                continue
+                
+            if r["score"] < -0.05 and len(avoid_picks) < 2:
+                vol = r.get("volume", {})
+                v_ratio = vol.get("ratio", 1.0)
+                
+                # Dynamic technical reason instead of hardcoded fundamentals
+                if d_chg < -1.5 and v_ratio > 1.2:
+                    reason = f"Heavy selling pressure ({v_ratio:.1f}x avg volume)"
+                elif d_chg < -1.0:
+                    reason = "Sharp intraday weakness"
+                elif r.get("rsi", 50.0) < 40:
+                    reason = "Technically weak (RSI approaching oversold)"
+                else:
+                    reason = "Negative technical structure"
+
+                avoid_picks.append({
+                    "name": r["stock_name"],
+                    "reason": reason,
+                    "score": r["score"],
+                    "daily_change": d_chg,
+                    "volume_ratio": v_ratio,
+                    "rsi": r.get("rsi", 50.0),
+                })
 
         reasons = index_result["reasons"] if index_result and index_result["status"] == "ok" else []
         if divergence_note:
             reasons.append(divergence_note)
+
+        # Sector-level daily change
+        sector_daily_change = 0.0
+        if index_result and index_result.get("status") == "ok":
+            sector_daily_change = index_result.get("daily_change", {}).get("change_pct", 0.0)
 
         return {
             "sector": sector,
@@ -557,6 +676,7 @@ class TechnicalGuardrails:
             "avoid_picks": avoid_picks,
             "macro_weights": SECTOR_MACRO_WEIGHTS.get(sector, {}),
             "reasons": reasons,
+            "sector_daily_change": sector_daily_change,
         }
 
     @staticmethod
@@ -570,7 +690,6 @@ class TechnicalGuardrails:
             "ma": {"signal": "NEUTRAL", "strength": 0.0, "ma20": 0, "ma50": 0, "spread_pct": 0, "crossover": "N/A"},
             "volume": {"is_anomaly": False, "ratio": 1.0, "signal": "NORMAL"},
             "daily_change": {"change_pct": 0.0, "volatility_class": "normal", "direction": "flat"},
-            "weekly_change": 0.0,
             "reasons": [f"Data unavailable: {reason}"],
             "status": "error",
         }

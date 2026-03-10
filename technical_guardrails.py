@@ -576,6 +576,13 @@ class TechnicalGuardrails:
         # v2.0: Stock picks MUST pass a momentum gate.
         # A stock with bullish technical score should NEVER be in avoid list.
         # A stock with bearish technical score should NEVER be in top picks.
+        
+        # v2.7: Top picks must also OUTPERFORM the aggregate sector change and be GREEN.
+        if stock_results:
+            sector_avg_change = np.mean([r.get("daily_change", {}).get("change_pct", 0.0) for r in stock_results])
+        else:
+            sector_avg_change = 0.0
+            
         top_picks = []
         avoid_picks = []
         sorted_bullish = sorted(stock_results, key=lambda x: x["score"], reverse=True)
@@ -587,6 +594,10 @@ class TechnicalGuardrails:
                 vol = r.get("volume", {})
                 chg = daily.get("change_pct", 0.0)
                 v_ratio = vol.get("ratio", 1.0)
+                
+                # Rule: Protect against underperforming / red stocks being labeled 'Top Picks'
+                if chg <= 0.0 or chg < sector_avg_change:
+                    continue
                 
                 # Dynamic technical reason instead of hardcoded fundamentals
                 if v_ratio > 1.2:

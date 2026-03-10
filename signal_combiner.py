@@ -202,16 +202,18 @@ class HybridSignalCombiner:
 
         # ── Sentiment-Price Divergence Detection ──
         # This is the KEY fix: divergence is a SIGNAL, not noise
-        if label == "negative" and daily_change_pct > 0.5:
-            # Market rising DESPITE negative news → institutional buying
-            # The more negative the sentiment, the MORE bullish this is
-            # (because smart money is buying what retail fears)
+        # v2.7: True divergence requires heavily skewed sentiment (>= 60%), not just a 40/40/20 mix.
+        neg_pct = sentiment.get("negative_pct", 0.0)
+        pos_pct = sentiment.get("positive_pct", 0.0)
+
+        if label == "negative" and daily_change_pct > 0.5 and neg_pct >= 60.0:
+            # Market rising DESPITE heavily negative news → institutional buying
             divergence_boost = min(0.20, raw_score * 0.20)  # up to +0.20
             score = 0.60 + divergence_boost
             return (score, "DIVERGENCE_BULLISH")
 
-        if label == "positive" and daily_change_pct < -0.5:
-            # Market falling DESPITE positive news → distribution/retail trap
+        if label == "positive" and daily_change_pct < -0.5 and pos_pct >= 60.0:
+            # Market falling DESPITE heavily positive news → distribution/retail trap
             divergence_penalty = min(0.20, raw_score * 0.20)
             score = 0.40 - divergence_penalty
             return (score, "DIVERGENCE_BEARISH")

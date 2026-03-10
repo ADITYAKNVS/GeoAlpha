@@ -56,12 +56,19 @@ def make_technical(direction="NEUTRAL", confidence=0.5, score=0.0,
     }
 
 
-def make_sentiment(label="neutral", score=0.5, relevant_count=5):
+def make_sentiment(label="neutral", score=0.5, relevant_count=5, negative_pct=0.0, positive_pct=0.0):
     """Create a mock sector sentiment result."""
+    if label == "negative" and negative_pct == 0.0:
+        negative_pct = score * 100
+    elif label == "positive" and positive_pct == 0.0:
+        positive_pct = score * 100
+
     return {
         "sector_sentiment": label,
         "sector_score": score,
         "relevant_count": relevant_count,
+        "negative_pct": negative_pct,
+        "positive_pct": positive_pct,
     }
 
 
@@ -239,7 +246,7 @@ class TestSentimentDivergence:
     def test_negative_sentiment_rising_price_is_bullish(self, combiner):
         """Negative sentiment + rising price = BULLISH."""
         score, label = combiner.compute_sentiment_score(
-            {"sector_sentiment": "negative", "sector_score": 0.83, "relevant_count": 5},
+            {"sector_sentiment": "negative", "sector_score": 0.83, "relevant_count": 5, "negative_pct": 83.0, "positive_pct": 10.0},
             daily_change_pct=1.26,
         )
         assert label == "DIVERGENCE_BULLISH"
@@ -248,7 +255,7 @@ class TestSentimentDivergence:
     def test_positive_sentiment_falling_price_is_bearish(self, combiner):
         """Positive sentiment + falling price = retail trap."""
         score, label = combiner.compute_sentiment_score(
-            {"sector_sentiment": "positive", "sector_score": 0.75, "relevant_count": 5},
+            {"sector_sentiment": "positive", "sector_score": 0.75, "relevant_count": 5, "negative_pct": 10.0, "positive_pct": 75.0},
             daily_change_pct=-1.0,
         )
         assert label == "DIVERGENCE_BEARISH"

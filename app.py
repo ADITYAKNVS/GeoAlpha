@@ -457,6 +457,7 @@ For each sector provide:
 \U0001f3ed FUNDAMENTAL ANALYSIS: Company-level impact, margins, supply chains
   - If SUBSECTOR DIVERGENCE is flagged, you MUST explain which subsector benefits and which suffers, and WHY.
   - For Oil & Gas: Always separate upstream (ONGC, Oil India) vs downstream (BPCL, HPCL, IOC) impact.
+\U0001f504 RELATIVE STRENGTH: Compare this sector's daily % change against the other analyzed sectors to identify if capital is rotating IN or OUT compared to peers.
 \U0001f4f0 NEWS SENTIMENT: Reference the FinBERT scores — cite specific bullish/bearish headlines
 \U0001f3af SIGNAL EXPLANATION: Explain WHY the hybrid system produced this signal
    - Technical reasoning (RSI, MA, Volume)
@@ -472,6 +473,7 @@ For each sector provide:
 - Reasoning: [3 points — technical + sentiment + ONLY relevant macro factors]
 - IMPORTANT: Only reference macro factors marked as CRITICAL. Do NOT use IRRELEVANT factors.
 - If SUBSECTOR DIVERGENCE flagged: Explain which subsector benefits vs suffers.
+- \U0001f504 RELATIVE STRENGTH: Compare this sector's daily % change against the other analyzed sectors to identify capital rotation.
 - Top Picks: Use the provided picks with their specific reasons. Explain WHY each stock benefits/suffers today.
 """
 
@@ -517,6 +519,9 @@ LIVE DATA:
 - US 10Y Yield: {prices.get('bond_10y', 'N/A')}% | India G-Sec: {prices.get('india_gsec', 'N/A')}%
 - Copper: ${prices.get('copper', 'N/A')}/lb | Steel: ${prices.get('steel', 'N/A')}
 - Nasdaq: {nasdaq_text}
+
+SECTOR PERFORMANCE TODAY:
+{chr(10).join(f"- {s}: {sector_changes.get(s, 0):.2f}%" for s in selected)}
 
 NIFTY SECTORS:
 {nifty_text}

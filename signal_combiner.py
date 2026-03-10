@@ -145,18 +145,21 @@ class HybridSignalCombiner:
             else:
                 return (0.50, "NORMAL")
 
-        # Anomalous volume — direction matters (HIGH/EXTREME)
-        if vol_signal in ("HIGH", "EXTREME"):
+        # Anomalous volume — direction matters (HIGH/EXTREME/ABOVE_AVERAGE)
+        if vol_signal in ("HIGH", "EXTREME", "ABOVE_AVERAGE"):
             if daily_change_pct > 0.5:
-                score = min(0.95, 0.70 + (ratio - 1.5) * 0.10)
+                # Limit the max score. A ratio of 1.2x will give a slight bump, 1.5x gives more.
+                score = min(0.95, 0.65 + (ratio - 1.2) * 0.15)
                 return (score, "INSTITUTIONAL_BUYING")
             elif daily_change_pct < -0.5:
-                score = max(0.05, 0.30 - (ratio - 1.5) * 0.10)
+                score = max(0.05, 0.35 - (ratio - 1.2) * 0.15)
                 return (score, "INSTITUTIONAL_SELLING")
             else:
                 return (0.50, "HIGH_VOL_FLAT")
         elif vol_signal == "VERY_WEAK":
             return (0.45, "VERY_WEAK_PARTICIPATION")
+        elif vol_signal == "WEAK":
+            return (0.48, "WEAK_PARTICIPATION")
 
         return (0.50, "NORMAL")
 
@@ -362,11 +365,12 @@ class HybridSignalCombiner:
         final_score = max(0.0, min(1.0, final_score))
 
         # ── Step 4: Score → Signal mapping ──
+        # v2.6: Less conservative. >0.55 triggers Invest.
         if final_score >= 0.70:
             signal = "🟢 Strong Invest"
-        elif final_score >= 0.58:
+        elif final_score >= 0.55:  # Was 0.58
             signal = "🟢 Invest"
-        elif final_score >= 0.42:
+        elif final_score >= 0.45:  # Was 0.42
             signal = "🟡 Hold"
         elif final_score >= 0.30:
             signal = "🔴 Avoid"

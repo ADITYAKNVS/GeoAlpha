@@ -442,8 +442,7 @@ class HybridSignalCombiner:
         # Sentiment
         reasoning.append(
             f"🧠 Sentiment: {sent_label} (score {sent_score:.2f}, "
-            f"raw: {raw_sent_label} {raw_sent_score:.0%}, "
-            f"{relevant_count} headlines) — WEIGHT: 15%"
+            f"raw: {raw_sent_label} {raw_sent_score:.0%}) — WEIGHT: 15%"
         )
 
         # Divergence explanation

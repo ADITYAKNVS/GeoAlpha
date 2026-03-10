@@ -175,15 +175,12 @@ div[data-testid="stExpander"] { background: var(--bg-card); border: 1px solid va
 import base64, os as _os
 _logo_path = _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), "geoalpha_logo.png")
 _logo_b64 = ""
+_header_logo = '<span style="font-size:50px;margin-right:10px;">🌍</span>'
+
 if _os.path.exists(_logo_path):
     with open(_logo_path, "rb") as _f:
         _logo_b64 = base64.b64encode(_f.read()).decode()
-
-# ── Header ──
-if _logo_b64:
     _header_logo = f'<img src="data:image/png;base64,{_logo_b64}" style="width:60px;height:60px;border-radius:14px;margin-right:14px;vertical-align:middle;">'
-else:
-    _header_logo = '<span style="font-size:50px;margin-right:10px;">🌍</span>'
 
 st.markdown(f"""
 <div style="text-align:center; padding: 10px 0 5px;">
@@ -199,7 +196,7 @@ st.markdown(f"""
 st.divider()
 
 # ── Sidebar ──
-_sidebar_logo_html = f'<img src="data:image/png;base64,{_logo_b64}" style="width:36px;height:36px;border-radius:8px;vertical-align:middle;margin-right:8px;">' if _os.path.exists(_logo_path) else '🌍'
+_sidebar_logo_html = f'<img src="data:image/png;base64,{_logo_b64}" style="width:36px;height:36px;border-radius:8px;vertical-align:middle;margin-right:8px;">' if _logo_b64 else '🌍'
 st.sidebar.markdown(f'{_sidebar_logo_html} <span style="font-size:18px;font-weight:700;vertical-align:middle;">GeoAlpha</span>', unsafe_allow_html=True)
 st.sidebar.markdown("### Select Sectors")
 all_sectors = {
@@ -357,7 +354,7 @@ def get_sector_news(sector_name):
 
 @st.cache_data(ttl=900)
 def analyze_with_llm(prices, nifty_data, selected_sectors, hybrid_results,
-                     global_sentiment, deep_dive=False, sector_news=None):
+                     global_sentiment, sector_changes, deep_dive=False, sector_news=None):
     """
     The LLM now EXPLAINS pre-computed hybrid signals. It no longer decides them.
     Prompt reduced from ~750 lines to ~100 lines.
@@ -425,8 +422,7 @@ def analyze_with_llm(prices, nifty_data, selected_sectors, hybrid_results,
     # Global sentiment summary
     sent_summary = (
         f"Overall News Sentiment: {global_sentiment.get('aggregate_label', 'neutral')} "
-        f"(score: {global_sentiment.get('aggregate_score', 0.5):.0%}, "
-        f"{global_sentiment.get('headline_count', 0)} headlines analyzed)\n"
+        f"(score: {global_sentiment.get('aggregate_score', 0.5):.0%})\n"
         f"Positive: {global_sentiment.get('positive_pct', 0):.0f}% | "
         f"Negative: {global_sentiment.get('negative_pct', 0):.0f}% | "
         f"Neutral: {global_sentiment.get('neutral_pct', 0):.0f}%"
@@ -452,24 +448,34 @@ def analyze_with_llm(prices, nifty_data, selected_sectors, hybrid_results,
         output_instructions = """
 For each sector provide:
 ### [Sector] | Nifty: [exact %] | Signal: [use the pre-computed signal above]
-\U0001f4ca MACRO PICTURE: ONLY use macro factors marked CRITICAL above. DO NOT reference factors marked IRRELEVANT.
-\U0001f30d GEOPOLITICAL ANALYSIS: Only if FinBERT flagged relevant geo headlines
-\U0001f3ed FUNDAMENTAL ANALYSIS: Company-level impact, margins, supply chains
+
+📊 MACRO PICTURE: ONLY use macro factors marked CRITICAL above. DO NOT reference factors marked IRRELEVANT.
+
+🌍 GEOPOLITICAL ANALYSIS: Only if FinBERT flagged relevant geo headlines
+
+🏭 FUNDAMENTAL ANALYSIS: Company-level impact, margins, supply chains
   - If SUBSECTOR DIVERGENCE is flagged, you MUST explain which subsector benefits and which suffers, and WHY.
   - For Oil & Gas: Always separate upstream (ONGC, Oil India) vs downstream (BPCL, HPCL, IOC) impact.
-\U0001f504 RELATIVE STRENGTH: Compare this sector's daily % change against the other analyzed sectors to identify if capital is rotating IN or OUT compared to peers.
-\U0001f4f0 NEWS SENTIMENT: Reference the FinBERT scores — cite specific bullish/bearish headlines
-\U0001f3af SIGNAL EXPLANATION: Explain WHY the hybrid system produced this signal
+  - DO NOT list Top Picks or Stocks to Avoid here. Reserve those for the SIGNAL EXPLANATION section ONLY.
+
+🔄 RELATIVE STRENGTH: Compare this sector's daily % change against the other analyzed sectors to identify if capital is rotating IN or OUT compared to peers.
+
+📰 NEWS SENTIMENT: Reference the FinBERT polarity — cite specific bullish/bearish news themes. Do NOT mention specific small headline counts.
+
+🎯 SIGNAL EXPLANATION: Explain WHY the hybrid system produced this signal
    - Explicitly state that Momentum (40%) and Technicals (25%) are the primary drivers of the composite score.
    - Explicitly state that Sentiment (15%) acts only as a weak filter and DOES NOT override the price trend.
    - Top Picks: Use the TOP PICKS provided above — explain each stock's specific mechanism
    - Avoid: Use the STOCKS TO AVOID provided above — explain why each suffers
    - Key Risk: one thing to watch tomorrow
+
+IMPORTANT FORMATTING RULE: You MUST leave a blank line between every major section (between Macro, Geopolitical, Fundamental, Relative Strength, News, and Signal) so they do not blend into a single paragraph.
 """
     else:
         output_instructions = """
 For each sector provide:
 ### [Sector] | Nifty: [exact %] | Signal: [use the pre-computed signal above]
+
 - Reasoning: [3 points — technical + sentiment + ONLY relevant macro factors]
 - IMPORTANT: Only reference macro factors marked as CRITICAL. Do NOT use IRRELEVANT factors.
 - If SUBSECTOR DIVERGENCE flagged: Explain which subsector benefits vs suffers.
@@ -881,7 +887,7 @@ if generate:
             with st.spinner("🤖 Generating analysis..." if not deep_dive else "🔬 Compiling institutional report..."):
                 report = analyze_with_llm(
                     prices, nifty_data, selected, hybrid_results,
-                    global_sentiment, deep_dive,
+                    global_sentiment, sector_changes, deep_dive,
                     sector_news=sector_news if deep_dive else None)
             st.markdown(report.replace("$", "\\$"))
 

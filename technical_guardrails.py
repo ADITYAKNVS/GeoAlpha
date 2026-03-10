@@ -18,7 +18,7 @@ SECTOR_TICKERS = {
     "Pharma":         ["SUNPHARMA.NS", "DRREDDY.NS", "CIPLA.NS"],
     "FMCG":           ["HINDUNILVR.NS", "ITC.NS", "NESTLEIND.NS"],
     "Gold":           ["GOLDBEES.NS"],
-    "Infrastructure": ["LT.NS", "LTIM.NS"],
+    "Infrastructure": ["LT.NS", "IRB.NS"],
 }
 
 # Nifty sector index tickers (for sector-level signals)
@@ -126,6 +126,8 @@ STOCK_PICK_REASONS = {
     # Infrastructure
     "LT.NS":         {"name": "L&T",           "why_bull": "Largest order book — direct beneficiary of govt capex cycle",
                                                "why_bear": "Execution delays + working capital pressure"},
+    "IRB.NS":        {"name": "IRB Infra",     "why_bull": "Toll road recovery + strong project execution pipeline",
+                                               "why_bear": "Interest rate sensitivity + high leverage"},
 }
 
 # ── Sector-specific macro relevance weights ───────────────────

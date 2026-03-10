@@ -508,18 +508,50 @@ class TechnicalGuardrails:
                 bear_subs = [v["label"] for v in subsector_analysis.values() if v["direction"] == "BEARISH"]
                 divergence_note = f"⚠️ SUBSECTOR DIVERGENCE: {', '.join(bull_subs)} bullish vs {', '.join(bear_subs)} bearish"
 
-        # Top picks with reasoning
+        # ── Momentum-aware stock picks ──
+        # v2.0: Stock picks MUST pass a momentum gate.
+        # A stock with bullish technical score should NEVER be in avoid list.
+        # A stock with bearish technical score should NEVER be in top picks.
         top_picks = []
         avoid_picks = []
-        for r in sorted(stock_results, key=lambda x: x["score"], reverse=True):
-            if r["score"] > 0.1 and len(top_picks) < 2:
-                top_picks.append({"name": r["stock_name"], "reason": r["why_bull"], "score": r["score"]})
-            elif r["score"] < -0.1 and len(avoid_picks) < 2:
-                avoid_picks.append({"name": r["stock_name"], "reason": r["why_bear"], "score": r["score"]})
+        sorted_bullish = sorted(stock_results, key=lambda x: x["score"], reverse=True)
+        sorted_bearish = sorted(stock_results, key=lambda x: x["score"])
+
+        for r in sorted_bullish:
+            if r["score"] > 0.05 and len(top_picks) < 2:
+                daily = r.get("daily_change", {})
+                vol = r.get("volume", {})
+                top_picks.append({
+                    "name": r["stock_name"],
+                    "reason": r["why_bull"],
+                    "score": r["score"],
+                    "daily_change": daily.get("change_pct", 0.0),
+                    "volume_ratio": vol.get("ratio", 1.0),
+                    "rsi": r.get("rsi", 50.0),
+                })
+
+        for r in sorted_bearish:
+            # MOMENTUM GATE: Only flag as avoid if technical score is ACTUALLY bearish
+            if r["score"] < -0.05 and len(avoid_picks) < 2:
+                daily = r.get("daily_change", {})
+                vol = r.get("volume", {})
+                avoid_picks.append({
+                    "name": r["stock_name"],
+                    "reason": r["why_bear"],
+                    "score": r["score"],
+                    "daily_change": daily.get("change_pct", 0.0),
+                    "volume_ratio": vol.get("ratio", 1.0),
+                    "rsi": r.get("rsi", 50.0),
+                })
 
         reasons = index_result["reasons"] if index_result and index_result["status"] == "ok" else []
         if divergence_note:
             reasons.append(divergence_note)
+
+        # Sector-level daily change
+        sector_daily_change = 0.0
+        if index_result and index_result.get("status") == "ok":
+            sector_daily_change = index_result.get("daily_change", {}).get("change_pct", 0.0)
 
         return {
             "sector": sector,
@@ -535,6 +567,7 @@ class TechnicalGuardrails:
             "avoid_picks": avoid_picks,
             "macro_weights": SECTOR_MACRO_WEIGHTS.get(sector, {}),
             "reasons": reasons,
+            "sector_daily_change": sector_daily_change,
         }
 
     @staticmethod

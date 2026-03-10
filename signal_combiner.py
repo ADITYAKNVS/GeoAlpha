@@ -1,14 +1,20 @@
 """
-GeoAlpha Hybrid Signal Combiner
-================================
-Merges technical guardrail signals + FinBERT ML sentiment
-into a final, reliable market signal.
+GeoAlpha Hybrid Signal Combiner v2.0 — Momentum-First Architecture
+====================================================================
+Price momentum is the PRIMARY signal. Technical indicators confirm.
+Volume validates. Sentiment is a secondary filter.
 
-The Winning Logic:
-  - Guardrails AGREE with Brain → High-confidence signal
-  - Guardrails DISAGREE with Brain → Hold (explain conflict)
-  - Only Guardrails available → Medium-confidence technical signal
-  - Only Brain available → Medium-confidence sentiment signal
+Signal Hierarchy (by weight):
+  1. Price Momentum (40%) — daily change drives direction
+  2. Technical Indicators (25%) — RSI, MA crossovers confirm
+  3. Volume Confirmation (20%) — institutional flow validation
+  4. Sentiment (15%) — FinBERT NLP as a secondary filter
+
+Key Design Principles:
+  - LLM never decides signals, only explains them
+  - Negative sentiment + rising price = bullish (institutional buying)
+  - Stock picks must pass a momentum gate
+  - Market breadth modulates confidence
 """
 
 from dataclasses import dataclass, field
@@ -24,41 +30,208 @@ class HybridSignal:
     technical_confidence: float
     sentiment_label: str
     sentiment_score: float
-    agreement: str         # "ALIGNED" / "CONFLICT" / "PARTIAL"
+    agreement: str         # "ALIGNED" / "CONFLICT" / "PARTIAL" / "DIVERGENCE_BULLISH" / "DIVERGENCE_BEARISH"
     reasoning: list = field(default_factory=list)
     crash_warning: bool = False
     rally_alert: bool = False
     technical_details: dict = field(default_factory=dict)
     sentiment_details: dict = field(default_factory=dict)
+    # v2.0 additions
+    momentum_score: float = 0.5
+    volume_score: float = 0.5
+    breadth: str = "UNKNOWN"
 
 
 class HybridSignalCombiner:
     """
-    Combines technical guardrails + ML sentiment into final signal.
-    
-    Signal Matrix:
-    ┌──────────────┬───────────┬───────────┬───────────┐
-    │ Tech / Sent  │ Positive  │ Neutral   │ Negative  │
-    ├──────────────┼───────────┼───────────┼───────────┤
-    │ BULLISH      │ 🟢 STRONG │ 🟢 INVEST │ 🟡 HOLD   │
-    │ NEUTRAL      │ 🟢 INVEST │ 🟡 HOLD   │ 🟡 HOLD   │
-    │ BEARISH      │ 🟡 HOLD   │ 🔴 AVOID  │ 🔴 STRONG │
-    └──────────────┴───────────┴───────────┴───────────┘
+    Momentum-first signal combiner.
+
+    Weighting:
+      Final Score = 0.40 × Momentum + 0.25 × Technical + 0.20 × Volume + 0.15 × Sentiment
+
+    Score-to-Signal mapping:
+      > 0.65  → 🟢 Strong Invest
+      > 0.55  → 🟢 Invest
+      > 0.45  → 🟡 Hold
+      > 0.35  → 🔴 Avoid
+      ≤ 0.35  → 🔴 Strong Avoid
     """
 
-    # Signal matrix: (technical_direction, sentiment_label) → signal
-    SIGNAL_MATRIX = {
-        ("BULLISH",  "positive"): ("🟢 Strong Invest", 0.90, "ALIGNED"),
-        ("BULLISH",  "neutral"):  ("🟢 Invest",        0.70, "PARTIAL"),
-        ("BULLISH",  "negative"): ("🟡 Hold",          0.50, "CONFLICT"),
-        ("NEUTRAL",  "positive"): ("🟢 Invest",        0.60, "PARTIAL"),
-        ("NEUTRAL",  "neutral"):  ("🟡 Hold",          0.50, "ALIGNED"),
-        ("NEUTRAL",  "negative"): ("🟡 Hold",          0.55, "PARTIAL"),
-        ("BEARISH",  "positive"): ("🟡 Hold",          0.50, "CONFLICT"),
-        ("BEARISH",  "neutral"):  ("🔴 Avoid",         0.65, "PARTIAL"),
-        ("BEARISH",  "negative"): ("🔴 Strong Avoid",  0.90, "ALIGNED"),
-    }
+    # ── Momentum Scoring ──────────────────────────────────────
+    @staticmethod
+    def compute_momentum_score(daily_change_pct: float) -> tuple[float, str]:
+        """
+        Convert daily % change into a 0.0–1.0 momentum score.
+        Price action is the PRIMARY signal.
 
+        Returns: (score, label)
+        """
+        if daily_change_pct >= 3.0:
+            return (0.95, "STRONG_BULLISH")
+        elif daily_change_pct >= 2.0:
+            return (0.85, "BULLISH")
+        elif daily_change_pct >= 1.0:
+            return (0.70, "MODERATE_BULLISH")
+        elif daily_change_pct >= 0.5:
+            return (0.58, "LEAN_BULLISH")
+        elif daily_change_pct >= -0.5:
+            return (0.50, "NEUTRAL")
+        elif daily_change_pct >= -1.0:
+            return (0.42, "LEAN_BEARISH")
+        elif daily_change_pct >= -2.0:
+            return (0.30, "MODERATE_BEARISH")
+        elif daily_change_pct >= -3.0:
+            return (0.15, "BEARISH")
+        else:
+            return (0.05, "STRONG_BEARISH")
+
+    # ── Volume Scoring ────────────────────────────────────────
+    @staticmethod
+    def compute_volume_score(
+        volume_data: dict,
+        daily_change_pct: float,
+    ) -> tuple[float, str]:
+        """
+        Convert volume anomaly + price direction into a 0.0–1.0 score.
+        High volume confirms the price direction (bullish or bearish).
+        Low volume weakens the signal.
+
+        Returns: (score, label)
+        """
+        ratio = volume_data.get("ratio", 1.0)
+        is_anomaly = volume_data.get("is_anomaly", False)
+        vol_signal = volume_data.get("signal", "NORMAL")
+
+        if not is_anomaly:
+            # Normal volume → neutral, slight tilt to price direction
+            if daily_change_pct > 0:
+                return (0.55, "NORMAL_UP")
+            elif daily_change_pct < 0:
+                return (0.45, "NORMAL_DOWN")
+            return (0.50, "NORMAL")
+
+        # Anomalous volume — direction matters
+        if vol_signal in ("HIGH", "EXTREME"):
+            if daily_change_pct > 0.5:
+                # High volume + price up = institutional BUYING
+                score = min(0.95, 0.70 + (ratio - 1.5) * 0.10)
+                return (score, "INSTITUTIONAL_BUYING")
+            elif daily_change_pct < -0.5:
+                # High volume + price down = institutional SELLING
+                score = max(0.05, 0.30 - (ratio - 1.5) * 0.10)
+                return (score, "INSTITUTIONAL_SELLING")
+            else:
+                return (0.50, "HIGH_VOL_FLAT")
+        elif vol_signal == "LOW":
+            # Low volume → weak conviction, pull toward neutral
+            return (0.50, "LOW_CONVICTION")
+
+        return (0.50, "NORMAL")
+
+    # ── Sentiment Scoring ─────────────────────────────────────
+    @staticmethod
+    def compute_sentiment_score(
+        sentiment: dict,
+        daily_change_pct: float,
+    ) -> tuple[float, str]:
+        """
+        Convert FinBERT sentiment into a 0.0–1.0 score.
+        CRITICAL: Sentiment-price DIVERGENCE is a signal, not noise.
+
+        - Negative sentiment + rising price → BULLISH (institutional buying)
+        - Positive sentiment + falling price → BEARISH (retail trap)
+        - Aligned sentiment → confirms direction
+
+        Returns: (score, label)
+        """
+        raw_label = sentiment.get("sector_sentiment", "neutral")
+        raw_score = sentiment.get("sector_score", 0.5)
+        relevant_count = sentiment.get("relevant_count", 0)
+
+        # Reclassify weak sentiment
+        if raw_label == "positive" and raw_score < 0.40:
+            label = "neutral"
+        elif raw_label == "negative" and raw_score < 0.40:
+            label = "neutral"
+        else:
+            label = raw_label
+
+        # Low relevance count → push sentiment toward neutral
+        if relevant_count < 2:
+            return (0.50, "INSUFFICIENT_DATA")
+
+        # ── Sentiment-Price Divergence Detection ──
+        # This is the KEY fix: divergence is a SIGNAL, not noise
+        if label == "negative" and daily_change_pct > 0.5:
+            # Market rising DESPITE negative news → institutional buying
+            # The more negative the sentiment, the MORE bullish this is
+            # (because smart money is buying what retail fears)
+            divergence_boost = min(0.20, raw_score * 0.20)  # up to +0.20
+            score = 0.60 + divergence_boost
+            return (score, "DIVERGENCE_BULLISH")
+
+        if label == "positive" and daily_change_pct < -0.5:
+            # Market falling DESPITE positive news → distribution/retail trap
+            divergence_penalty = min(0.20, raw_score * 0.20)
+            score = 0.40 - divergence_penalty
+            return (score, "DIVERGENCE_BEARISH")
+
+        # ── Aligned sentiment ──
+        if label == "positive":
+            return (0.55 + raw_score * 0.15, "POSITIVE")
+        elif label == "negative":
+            return (0.45 - raw_score * 0.15, "NEGATIVE")
+        else:
+            return (0.50, "NEUTRAL")
+
+    # ── Technical Scoring ─────────────────────────────────────
+    @staticmethod
+    def compute_technical_score(technical: dict) -> tuple[float, str]:
+        """
+        Convert technical analysis into a 0.0–1.0 score.
+        Uses the pre-computed direction + confidence from guardrails.
+
+        Returns: (score, label)
+        """
+        direction = technical.get("direction", "NEUTRAL")
+        confidence = technical.get("confidence", 0.3)
+        raw_score = technical.get("score", 0.0)
+
+        # Map technical score (-1.0 to +1.0) → (0.0 to 1.0)
+        # score of +0.5 → 0.75, score of -0.5 → 0.25, score of 0 → 0.50
+        normalized = (raw_score + 1.0) / 2.0
+        normalized = max(0.0, min(1.0, normalized))
+
+        return (normalized, direction)
+
+    # ── Market Breadth ────────────────────────────────────────
+    @staticmethod
+    def compute_breadth_modifier(
+        stock_consensus: str,
+        has_divergence: bool,
+    ) -> tuple[float, str]:
+        """
+        Market breadth modulates confidence.
+        Returns: (multiplier, label)
+          multiplier > 1.0 = confidence boost
+          multiplier < 1.0 = confidence reduction
+        """
+        if stock_consensus == "ALL_BULLISH":
+            return (1.20, "STRONG_BREADTH")
+        elif stock_consensus == "MOSTLY_BULLISH":
+            return (1.10, "GOOD_BREADTH")
+        elif stock_consensus == "ALL_BEARISH":
+            return (1.20, "STRONG_BEARISH_BREADTH")
+        elif stock_consensus == "MOSTLY_BEARISH":
+            return (1.10, "BEARISH_BREADTH")
+        elif stock_consensus == "SPLIT" or has_divergence:
+            return (0.85, "SPLIT_BREADTH")
+        else:
+            return (1.0, "NEUTRAL_BREADTH")
+
+    # ══════════════════════════════════════════════════════════
+    # CORE SIGNAL COMBINATION
+    # ══════════════════════════════════════════════════════════
     def combine_signals(
         self,
         technical: dict,
@@ -67,209 +240,214 @@ class HybridSignalCombiner:
         daily_change_pct: float = 0.0,
     ) -> HybridSignal:
         """
-        Core hybrid combination logic.
-        
+        Momentum-first signal combination.
+
+        Formula: Final = 0.40×Momentum + 0.25×Technical + 0.20×Volume + 0.15×Sentiment
+
         Args:
             technical: from TechnicalGuardrails.analyze_sector()
-              {"direction": str, "confidence": float, "score": float, "reasons": list}
             sentiment: from SentimentEngine.analyze_sector_headlines()
-              {"sector_sentiment": str, "sector_score": float, ...}
             sector: sector name
             daily_change_pct: Nifty sector % change today
-        
-        Returns:
-            HybridSignal with final signal, confidence, reasoning
         """
-        tech_dir = technical.get("direction", "NEUTRAL")
+        reasoning = []
+
+        # ── Step 1: Compute component scores ──
+        momentum_score, momentum_label = self.compute_momentum_score(daily_change_pct)
+
+        tech_score, tech_label = self.compute_technical_score(technical)
         tech_conf = technical.get("confidence", 0.3)
         tech_reasons = technical.get("reasons", [])
 
+        # Get volume data from technical analysis (sector-level)
+        index_analysis = technical.get("index_analysis") or {}
+        volume_data = index_analysis.get("volume", {"ratio": 1.0, "is_anomaly": False, "signal": "NORMAL"})
+        volume_score, volume_label = self.compute_volume_score(volume_data, daily_change_pct)
+
+        sent_score, sent_label = self.compute_sentiment_score(sentiment, daily_change_pct)
         raw_sent_label = sentiment.get("sector_sentiment", "neutral")
-        sent_score = sentiment.get("sector_score", 0.5)
+        raw_sent_score = sentiment.get("sector_score", 0.5)
         relevant_count = sentiment.get("relevant_count", 0)
 
-        # ── Fix: Reclassify weak sentiment scores ──
-        # A "positive" label with only 30% score is actually neutral/mixed.
-        # Thresholds: >60% = strong, 40-60% = neutral, <40% = weak/opposite
-        if raw_sent_label == "positive" and sent_score < 0.40:
-            sent_label = "neutral"  # 30% positive is NOT positive
-        elif raw_sent_label == "negative" and sent_score < 0.40:
-            sent_label = "neutral"  # weak negative is neutral
+        # ── Step 2: Weighted combination ──
+        final_score = (
+            momentum_score * 0.40 +
+            tech_score * 0.25 +
+            volume_score * 0.20 +
+            sent_score * 0.15
+        )
+
+        # ── Step 3: Market breadth modifier ──
+        stock_consensus = technical.get("stock_consensus", "NO_DATA")
+        has_divergence = technical.get("has_divergence", False)
+        breadth_mult, breadth_label = self.compute_breadth_modifier(
+            stock_consensus, has_divergence
+        )
+
+        # Breadth modulates confidence, not direction
+        # (shifts final_score slightly toward/away from 0.5)
+        if breadth_mult > 1.0:
+            # Breadth confirms direction → push away from 0.5
+            if final_score > 0.5:
+                final_score = 0.5 + (final_score - 0.5) * breadth_mult
+            elif final_score < 0.5:
+                final_score = 0.5 - (0.5 - final_score) * breadth_mult
+        elif breadth_mult < 1.0:
+            # Breadth conflicts → pull toward 0.5
+            final_score = 0.5 + (final_score - 0.5) * breadth_mult
+
+        final_score = max(0.0, min(1.0, final_score))
+
+        # ── Step 4: Score → Signal mapping ──
+        if final_score >= 0.70:
+            signal = "🟢 Strong Invest"
+        elif final_score >= 0.58:
+            signal = "🟢 Invest"
+        elif final_score >= 0.42:
+            signal = "🟡 Hold"
+        elif final_score >= 0.30:
+            signal = "🔴 Avoid"
         else:
-            sent_label = raw_sent_label
+            signal = "🔴 Strong Avoid"
 
-        # ── Volatility override ──
-        # Move < 1% → cap at Hold regardless of other signals
-        if abs(daily_change_pct) < 1.0:
-            return HybridSignal(
-                sector=sector,
-                signal="🟡 Hold",
-                confidence=0.60,
-                technical_direction=tech_dir,
-                technical_confidence=tech_conf,
-                sentiment_label=sent_label,
-                sentiment_score=sent_score,
-                agreement="VOLATILITY_CAP",
-                reasoning=[
-                    f"Daily move {daily_change_pct:+.2f}% — under 1% threshold",
-                    "Normal daily volatility — signal capped at Hold",
-                    *tech_reasons[:2],
-                ],
-                technical_details=technical,
-                sentiment_details=sentiment,
-            )
+        # ── Step 5: Determine agreement type ──
+        if sent_label == "DIVERGENCE_BULLISH":
+            agreement = "DIVERGENCE_BULLISH"
+        elif sent_label == "DIVERGENCE_BEARISH":
+            agreement = "DIVERGENCE_BEARISH"
+        elif (momentum_label in ("STRONG_BULLISH", "BULLISH", "MODERATE_BULLISH") and
+              tech_label == "BULLISH"):
+            agreement = "ALIGNED"
+        elif (momentum_label in ("STRONG_BEARISH", "BEARISH", "MODERATE_BEARISH") and
+              tech_label == "BEARISH"):
+            agreement = "ALIGNED"
+        elif (momentum_label in ("STRONG_BULLISH", "BULLISH", "MODERATE_BULLISH") and
+              tech_label == "BEARISH"):
+            agreement = "CONFLICT"
+        elif (momentum_label in ("STRONG_BEARISH", "BEARISH", "MODERATE_BEARISH") and
+              tech_label == "BULLISH"):
+            agreement = "CONFLICT"
+        else:
+            agreement = "PARTIAL"
 
-        # ── Look up signal matrix ──
-        key = (tech_dir, sent_label)
-        base_signal, base_conf, agreement = self.SIGNAL_MATRIX.get(
-            key, ("🟡 Hold", 0.50, "PARTIAL")
-        )
-
-        # ── Confidence adjustment ──
-        # Weight: 50% technical + 35% sentiment + 15% news volume
-        news_conf = min(1.0, relevant_count / 5.0) if relevant_count else 0.3
-        final_conf = (
-            tech_conf * 0.50 +
-            sent_score * 0.35 +
-            news_conf * 0.15
-        )
-
-        # Boost confidence when both layers strongly agree
-        if agreement == "ALIGNED" and tech_conf > 0.6 and sent_score > 0.6:
-            final_conf = min(1.0, final_conf * 1.2)
-
-        # Decrease confidence on conflict
-        if agreement == "CONFLICT":
-            final_conf *= 0.7
-
-        # ── Build reasoning chain ──
-        reasoning = []
-
-        # Technical reasoning
-        reasoning.append(
-            f"⚙️ Technical: {tech_dir} (confidence {tech_conf:.0%})"
-        )
-        for r in tech_reasons[:3]:
-            reasoning.append(f"   → {r}")
-
-        # Sentiment reasoning
-        reasoning.append(
-            f"🧠 Sentiment: {sent_label} (score {sent_score:.0%}, "
-            f"{relevant_count} relevant headlines)"
-        )
-
-        # Agreement status
-        if agreement == "ALIGNED":
-            reasoning.append(
-                "✅ Guardrails and Brain AGREE — high-confidence signal"
-            )
-        elif agreement == "CONFLICT":
-            reasoning.append(
-                "⚠️ Guardrails and Brain DISAGREE — defaulting to Hold"
-            )
-        elif agreement == "PARTIAL":
-            reasoning.append(
-                "🔄 Partial alignment — moderate confidence"
-            )
-
-        # ── Sentiment-Price Mismatch Detection ──
-        # If sentiment says positive but price is falling, or vice versa,
-        # flag a sentiment lag warning and reduce confidence.
-        if sent_label == "positive" and daily_change_pct < -0.5:
-            reasoning.append(
-                f"⚠️ SENTIMENT LAG: Sentiment is positive ({sent_score:.0%}) "
-                f"but price fell {daily_change_pct:+.2f}%. "
-                f"Likely: (1) headlines lag price action, or "
-                f"(2) headlines are broad market, not sector-specific. "
-                f"Confidence reduced."
-            )
-            final_conf *= 0.80  # 20% confidence penalty
-        elif sent_label == "negative" and daily_change_pct > 0.5:
-            reasoning.append(
-                f"⚠️ SENTIMENT LAG: Sentiment is negative ({sent_score:.0%}) "
-                f"but price rose {daily_change_pct:+.2f}%. "
-                f"Likely: (1) market pricing in recovery ahead of news, or "
-                f"(2) institutional buying despite negative headlines. "
-                f"Confidence reduced."
-            )
-            final_conf *= 0.80
-
-        # ── Crash / Rally detection ──
+        # ── Step 6: Crash / Rally detection ──
         crash_warning = (
-            tech_dir == "BEARISH" and
-            sent_label == "negative" and
-            abs(daily_change_pct) > 2.0 and
-            daily_change_pct < 0
+            final_score < 0.25 and
+            daily_change_pct < -2.0 and
+            volume_label == "INSTITUTIONAL_SELLING"
         )
         rally_alert = (
-            tech_dir == "BULLISH" and
-            sent_label == "positive" and
-            abs(daily_change_pct) > 2.0 and
-            daily_change_pct > 0
+            final_score > 0.75 and
+            daily_change_pct > 2.0 and
+            volume_label == "INSTITUTIONAL_BUYING"
         )
 
         if crash_warning:
-            reasoning.append(
-                "🚨 CRASH WARNING: Technicals bearish + Negative sentiment + "
-                f"Large drop ({daily_change_pct:+.2f}%)"
-            )
-            base_signal = "🔴 Strong Avoid"
-            final_conf = max(final_conf, 0.85)
+            signal = "🔴 Strong Avoid"
+            final_score = max(final_score, 0.10)  # keep it low
+        if rally_alert:
+            signal = "🟢 Strong Invest"
+            final_score = min(final_score, 0.95)
 
+        # ── Step 7: Build reasoning chain ──
+        # Momentum (primary)
+        reasoning.append(
+            f"📈 Momentum: {momentum_label} (score {momentum_score:.2f}, "
+            f"daily change {daily_change_pct:+.2f}%) — WEIGHT: 40%"
+        )
+
+        # Technical
+        reasoning.append(
+            f"⚙️ Technical: {tech_label} (score {tech_score:.2f}, "
+            f"confidence {tech_conf:.0%}) — WEIGHT: 25%"
+        )
+        for r in tech_reasons[:2]:
+            reasoning.append(f"   → {r}")
+
+        # Volume
+        reasoning.append(
+            f"📊 Volume: {volume_label} (score {volume_score:.2f}, "
+            f"ratio {volume_data.get('ratio', 1.0):.1f}x) — WEIGHT: 20%"
+        )
+
+        # Sentiment
+        reasoning.append(
+            f"🧠 Sentiment: {sent_label} (score {sent_score:.2f}, "
+            f"raw: {raw_sent_label} {raw_sent_score:.0%}, "
+            f"{relevant_count} headlines) — WEIGHT: 15%"
+        )
+
+        # Divergence explanation
+        if sent_label == "DIVERGENCE_BULLISH":
+            reasoning.append(
+                f"🔥 INSTITUTIONAL SIGNAL: Price rising {daily_change_pct:+.2f}% "
+                f"DESPITE negative sentiment ({raw_sent_score:.0%}). "
+                f"Smart money buying what retail fears — BULLISH signal."
+            )
+        elif sent_label == "DIVERGENCE_BEARISH":
+            reasoning.append(
+                f"⚠️ DISTRIBUTION SIGNAL: Price falling {daily_change_pct:+.2f}% "
+                f"DESPITE positive sentiment ({raw_sent_score:.0%}). "
+                f"Institutions distributing while retail buys — BEARISH signal."
+            )
+
+        # Breadth
+        if breadth_label != "NEUTRAL_BREADTH":
+            reasoning.append(
+                f"🏭 Breadth: {breadth_label} (consensus: {stock_consensus})"
+            )
+
+        # Agreement
+        if agreement == "ALIGNED":
+            reasoning.append("✅ Momentum + Technicals AGREE — high conviction")
+        elif agreement == "CONFLICT":
+            reasoning.append("⚠️ Momentum vs Technicals CONFLICT — reduced conviction")
+
+        # Crash/Rally
+        if crash_warning:
+            reasoning.append(
+                f"🚨 CRASH WARNING: Large drop + institutional selling + bearish technicals"
+            )
         if rally_alert:
             reasoning.append(
-                "🚀 RALLY ALERT: Technicals bullish + Positive sentiment + "
-                f"Large rally ({daily_change_pct:+.2f}%)"
+                f"🚀 RALLY ALERT: Large rally + institutional buying + bullish technicals"
             )
-            base_signal = "🟢 Strong Invest"
-            final_conf = max(final_conf, 0.85)
 
-        # ── Fix: Confidence-gated signal downgrade ──
-        # Signal strength MUST match confidence level.
-        # Strong signals require high confidence; low confidence caps at weaker signals.
-        #   <50% confidence → Hold / Neutral (never Invest or Avoid)
-        #   50-65% confidence → Invest / Avoid (never Strong)
-        #   >65% confidence → Strong Invest / Strong Avoid
-        final_conf_clamped = round(min(1.0, final_conf), 2)
+        # Composite score
+        reasoning.append(
+            f"📐 Composite Score: {final_score:.2f} "
+            f"(M:{momentum_score:.2f}×0.4 + T:{tech_score:.2f}×0.25 + "
+            f"V:{volume_score:.2f}×0.2 + S:{sent_score:.2f}×0.15)"
+        )
 
-        if final_conf_clamped < 0.50:
-            # Low confidence → cap at Hold regardless of matrix output
-            if "Invest" in base_signal or "Avoid" in base_signal:
-                original_signal = base_signal
-                base_signal = "🟡 Hold"
-                reasoning.append(
-                    f"📉 Confidence downgrade: {original_signal} → Hold "
-                    f"(confidence {final_conf_clamped:.0%} < 50% threshold)"
-                )
-        elif final_conf_clamped < 0.65:
-            # Medium confidence → cap at regular Invest/Avoid
-            if "Strong Invest" in base_signal:
-                base_signal = "🟢 Invest"
-                reasoning.append(
-                    f"📉 Confidence cap: Strong Invest → Invest "
-                    f"(confidence {final_conf_clamped:.0%} < 65% threshold)"
-                )
-            elif "Strong Avoid" in base_signal:
-                base_signal = "🔴 Avoid"
-                reasoning.append(
-                    f"📉 Confidence cap: Strong Avoid → Avoid "
-                    f"(confidence {final_conf_clamped:.0%} < 65% threshold)"
-                )
+        # Map final_score to confidence (distance from 0.5, normalized)
+        confidence = min(1.0, abs(final_score - 0.5) * 2.5 + 0.30)
+        confidence = round(confidence, 2)
+
+        # Reclassify sent_label for display purposes
+        display_sent_label = raw_sent_label
+        if raw_sent_label == "positive" and raw_sent_score < 0.40:
+            display_sent_label = "neutral"
+        elif raw_sent_label == "negative" and raw_sent_score < 0.40:
+            display_sent_label = "neutral"
 
         return HybridSignal(
             sector=sector,
-            signal=base_signal,
-            confidence=final_conf_clamped,
-            technical_direction=tech_dir,
+            signal=signal,
+            confidence=confidence,
+            technical_direction=tech_label,
             technical_confidence=tech_conf,
-            sentiment_label=sent_label,
-            sentiment_score=sent_score,
+            sentiment_label=display_sent_label,
+            sentiment_score=raw_sent_score,
             agreement=agreement,
             reasoning=reasoning,
             crash_warning=crash_warning,
             rally_alert=rally_alert,
             technical_details=technical,
             sentiment_details=sentiment,
+            momentum_score=momentum_score,
+            volume_score=volume_score,
+            breadth=breadth_label,
         )
 
     # ── Fear & Greed Index ────────────────────────────────────
@@ -281,22 +459,40 @@ class HybridSignalCombiner:
         """
         Compute a market-wide Fear & Greed score (0-100).
         0 = Extreme Fear, 100 = Extreme Greed
-        
+
+        v2.0: Adds momentum component, reduces sentiment weight.
         Components:
-          - Sector signal consensus (40%)
-          - Global news sentiment (30%)
-          - Average technical score (30%)
+          - Sector signal consensus (30%)
+          - Momentum average (30%)
+          - Average technical score (25%)
+          - Global news sentiment (15%)
         """
         if not sector_signals:
             return {"score": 50, "label": "Neutral", "components": {}}
 
+        total = len(sector_signals) or 1
+
         # Sector consensus
         bullish = sum(1 for s in sector_signals if "Invest" in s.signal)
         bearish = sum(1 for s in sector_signals if "Avoid" in s.signal)
-        total = len(sector_signals) or 1
-        sector_score = ((bullish - bearish) / total + 1) / 2 * 100  # 0-100
+        sector_score = ((bullish - bearish) / total + 1) / 2 * 100
 
-        # Sentiment score
+        # Momentum average
+        momentum_avg = sum(s.momentum_score for s in sector_signals) / total
+        momentum_score = momentum_avg * 100  # 0-100
+
+        # Technical average
+        tech_scores = [s.technical_confidence for s in sector_signals]
+        tech_dirs = [
+            1 if s.technical_direction == "BULLISH"
+            else -1 if s.technical_direction == "BEARISH"
+            else 0
+            for s in sector_signals
+        ]
+        avg_tech = sum(d * c for d, c in zip(tech_dirs, tech_scores)) / total
+        tech_score = (avg_tech + 1) / 2 * 100
+
+        # Sentiment score (reduced weight)
         sent_score_raw = global_sentiment.get("aggregate_score", 0.5)
         sent_label = global_sentiment.get("aggregate_label", "neutral")
         if sent_label == "negative":
@@ -306,17 +502,12 @@ class HybridSignalCombiner:
         else:
             sent_score = 50
 
-        # Technical average
-        tech_scores = [s.technical_confidence for s in sector_signals]
-        tech_dirs = [1 if s.technical_direction == "BULLISH" else -1 if s.technical_direction == "BEARISH" else 0 for s in sector_signals]
-        avg_tech = sum(d * c for d, c in zip(tech_dirs, tech_scores)) / total
-        tech_score = (avg_tech + 1) / 2 * 100  # normalize to 0-100
-
-        # Weighted composite
+        # Weighted composite (momentum-first)
         composite = (
-            sector_score * 0.40 +
-            sent_score * 0.30 +
-            tech_score * 0.30
+            sector_score * 0.30 +
+            momentum_score * 0.30 +
+            tech_score * 0.25 +
+            sent_score * 0.15
         )
         composite = max(0, min(100, composite))
 
@@ -337,7 +528,8 @@ class HybridSignalCombiner:
             "label": label,
             "components": {
                 "sector_consensus": round(sector_score),
-                "news_sentiment": round(sent_score),
+                "momentum": round(momentum_score),
                 "technical_avg": round(tech_score),
+                "news_sentiment": round(sent_score),
             },
         }

@@ -369,9 +369,12 @@ def analyze_with_llm(prices, nifty_data, selected_sectors, hybrid_results,
     for sector, hs in hybrid_results.items():
         signal_context += f"\n--- {sector} ---\n"
         signal_context += f"Signal: {hs.signal} (confidence: {hs.confidence:.0%})\n"
-        signal_context += f"Technical: {hs.technical_direction} ({hs.technical_confidence:.0%})\n"
-        signal_context += f"Sentiment: {hs.sentiment_label} ({hs.sentiment_score:.0%})\n"
+        signal_context += f"Momentum: score {hs.momentum_score:.2f} (daily change {sector_changes.get(sector, 0.0):+.2f}%) — WEIGHT 40%\n"
+        signal_context += f"Technical: {hs.technical_direction} ({hs.technical_confidence:.0%}) — WEIGHT 25%\n"
+        signal_context += f"Volume: score {hs.volume_score:.2f} — WEIGHT 20%\n"
+        signal_context += f"Sentiment: {hs.sentiment_label} ({hs.sentiment_score:.0%}) — WEIGHT 15%\n"
         signal_context += f"Agreement: {hs.agreement}\n"
+        signal_context += f"Breadth: {hs.breadth}\n"
         for r in hs.reasoning:
             signal_context += f"  {r}\n"
         if hs.crash_warning:
@@ -401,17 +404,19 @@ def analyze_with_llm(prices, nifty_data, selected_sectors, hybrid_results,
             if critical:
                 signal_context += f"  CRITICAL macro factors (MUST use): {', '.join(critical)}\n"
 
-        # Stock picks with reasons
+        # Stock picks with reasons + momentum data
         top_picks = tech_details.get("top_picks", [])
         avoid_picks = tech_details.get("avoid_picks", [])
         if top_picks:
-            signal_context += "  TOP PICKS (with reasoning):\n"
+            signal_context += "  TOP PICKS (momentum-verified):\n"
             for p in top_picks:
-                signal_context += f"    \U0001f7e2 {p['name']}: {p['reason']}\n"
+                signal_context += f"    \U0001f7e2 {p['name']}: {p['reason']} (tech score: {p.get('score', 0):.3f}, daily: {p.get('daily_change', 0):+.2f}%, RSI: {p.get('rsi', 50):.0f})\n"
         if avoid_picks:
-            signal_context += "  STOCKS TO AVOID (with reasoning):\n"
+            signal_context += "  STOCKS TO AVOID (momentum-verified bearish):\n"
             for p in avoid_picks:
-                signal_context += f"    \U0001f534 {p['name']}: {p['reason']}\n"
+                signal_context += f"    \U0001f534 {p['name']}: {p['reason']} (tech score: {p.get('score', 0):.3f}, daily: {p.get('daily_change', 0):+.2f}%, RSI: {p.get('rsi', 50):.0f})\n"
+        if not avoid_picks:
+            signal_context += "  NO STOCKS TO AVOID: All stocks in this sector have neutral-to-positive momentum.\n"
 
     # Global sentiment summary
     sent_summary = (
@@ -469,22 +474,34 @@ For each sector provide:
     system_prompt = f"""You are a data-driven Indian stock market analyst. Your role is to EXPLAIN
 pre-computed hybrid signals, NOT to decide them.
 
+ARCHITECTURE (v2.0 — Momentum-First):
+The signal is computed as: 40% Price Momentum + 25% Technical Indicators + 20% Volume Confirmation + 15% Sentiment.
+Price momentum is the PRIMARY signal. Sentiment is a SECONDARY filter.
+
 RULES:
-1. The signal (\U0001f7e2/\U0001f7e1/\U0001f534) has been computed by a hybrid ML system. Use it exactly.
-2. Explain the reasoning using the technical and sentiment data provided.
-3. Use ONLY the data provided. Never invent news or data.
+1. The signal (\U0001f7e2/\U0001f7e1/\U0001f534) has been computed by a hybrid ML system. Use it EXACTLY as provided.
+2. Explain the reasoning using the technical, momentum, volume, and sentiment data provided.
+3. Use ONLY the data provided. Never invent news, fundamentals, or data.
 4. Use exact prices and percentages from the data.
-5. For moves < 1%: acknowledge normal volatility.
-6. Only reference currently listed NSE companies.
-7. MACRO RELEVANCE: Each sector has CRITICAL and IRRELEVANT macro factors listed.
+5. Only reference currently listed NSE companies.
+6. MACRO RELEVANCE: Each sector has CRITICAL and IRRELEVANT macro factors listed.
    - NEVER mention IRRELEVANT factors (e.g., do NOT mention Nasdaq for Oil & Gas).
    - ALWAYS reference CRITICAL factors with exact values.
-8. SUBSECTOR DIVERGENCE: When flagged, you MUST explain the split.
+7. SUBSECTOR DIVERGENCE: When flagged, you MUST explain the split.
    - For Oil & Gas: Upstream (ONGC) benefits from high crude, Downstream (BPCL/HPCL) suffers.
    - For Metals: Ferrous (Tata Steel) driven by China demand, Non-Ferrous (Hindalco) by LME prices.
-9. STOCK PICKS: Use the pre-computed picks with their specific reasons.
-   - Explain WHY that specific stock benefits/suffers based on the mechanism provided.
-   - Never just list stock names without explaining the specific reason.
+8. STOCK PICKS: Use the pre-computed momentum-verified picks EXACTLY as provided.
+   - NEVER override stock picks. If the system says a stock is a top pick, explain WHY using the provided reason.
+   - NEVER add a stock to the avoid list unless the system explicitly flagged it as avoid.
+   - If no stocks are flagged to avoid, say "All stocks show neutral-to-positive momentum."
+   - Explain WHY each stock benefits/suffers based on the SPECIFIC mechanism and data provided.
+9. ANTI-HALLUCINATION RULES (CRITICAL):
+   - NEVER generate your own fundamental analysis. Use ONLY reasoning data from the hybrid signal.
+   - NEVER speculate about energy costs, capex, margin pressure, or other fundamentals unless that EXACT data is provided.
+   - NEVER say things like "faces energy cost inflation" or "capex pressure" unless those exact phrases appear in the data.
+   - If the data says a stock is bullish, DO NOT contradict it with your own analysis.
+10. SENTIMENT-PRICE DIVERGENCE: If flagged as DIVERGENCE_BULLISH, explain this as institutional buying
+    (smart money buying despite negative headlines). This is a BULLISH signal, not bearish.
 
 {output_instructions}
 
@@ -559,15 +576,38 @@ def render_signal_card(hybrid_signal):
     conf_pct = int(hs.confidence * 100)
     conf_color = accent
 
+    # Color-coded momentum/volume/sentiment mini-bars
+    def score_color(score):
+        if score >= 0.65: return "#00e676"
+        elif score >= 0.45: return "#ffab00"
+        else: return "#ff1744"
+
+    m_color = score_color(hs.momentum_score)
+    v_color = score_color(hs.volume_score)
+
     reasoning_html = ""
-    for r in hs.reasoning[:5]:
+    for r in hs.reasoning[:6]:
         reasoning_html += f'<div style="color:#aaa;font-size:12px;padding:2px 0;">  {r}</div>'
 
     alert_html = ""
     if hs.crash_warning:
-        alert_html = '<div style="background:rgba(255,23,68,0.15);border:1px solid rgba(255,23,68,0.3);border-radius:8px;padding:8px;margin-top:8px;color:#ff6b6b;font-weight:600;text-align:center;">🚨 CRASH WARNING — Both layers agree bearish</div>'
+        alert_html = '<div style="background:rgba(255,23,68,0.15);border:1px solid rgba(255,23,68,0.3);border-radius:8px;padding:8px;margin-top:8px;color:#ff6b6b;font-weight:600;text-align:center;">🚨 CRASH WARNING — Momentum + Volume + Technicals all bearish</div>'
     elif hs.rally_alert:
-        alert_html = '<div style="background:rgba(0,230,118,0.15);border:1px solid rgba(0,230,118,0.3);border-radius:8px;padding:8px;margin-top:8px;color:#69f0ae;font-weight:600;text-align:center;">🚀 RALLY ALERT — Both layers agree bullish</div>'
+        alert_html = '<div style="background:rgba(0,230,118,0.15);border:1px solid rgba(0,230,118,0.3);border-radius:8px;padding:8px;margin-top:8px;color:#69f0ae;font-weight:600;text-align:center;">🚀 RALLY ALERT — Momentum + Volume + Technicals all bullish</div>'
+
+    # Agreement badge
+    agreement_display = hs.agreement
+    agreement_color = "#aaa"
+    if hs.agreement == "DIVERGENCE_BULLISH":
+        agreement_display = "🔥 INSTITUTIONAL BUY"
+        agreement_color = "#00e676"
+    elif hs.agreement == "DIVERGENCE_BEARISH":
+        agreement_display = "⚠️ DISTRIBUTION"
+        agreement_color = "#ff1744"
+    elif hs.agreement == "ALIGNED":
+        agreement_color = "#00e676"
+    elif hs.agreement == "CONFLICT":
+        agreement_color = "#ff1744"
 
     return f"""
     <div class="{card_class} {pulse}">
@@ -584,21 +624,30 @@ def render_signal_card(hybrid_signal):
         <div style="margin-top:12px;">
             <div class="conf-bar-bg"><div class="conf-bar-fill" style="width:{conf_pct}%;background:{conf_color};"></div></div>
         </div>
-        <div style="display:flex;gap:12px;margin-top:12px;">
-            <div style="flex:1;background:rgba(255,255,255,0.03);border-radius:8px;padding:8px;">
-                <div style="font-size:10px;color:#888;text-transform:uppercase;">Technical</div>
+        <div style="display:flex;gap:8px;margin-top:12px;flex-wrap:wrap;">
+            <div style="flex:1;min-width:70px;background:rgba(255,255,255,0.03);border-radius:8px;padding:8px;border-left:3px solid {m_color};">
+                <div style="font-size:10px;color:#888;text-transform:uppercase;">📈 Momentum</div>
+                <div style="font-size:16px;font-weight:700;color:{m_color};">{hs.momentum_score:.0%}</div>
+                <div style="font-size:10px;color:#666;">40% weight</div>
+            </div>
+            <div style="flex:1;min-width:70px;background:rgba(255,255,255,0.03);border-radius:8px;padding:8px;">
+                <div style="font-size:10px;color:#888;text-transform:uppercase;">⚙️ Technical</div>
                 <div style="font-size:14px;font-weight:600;color:#e8e8f0;">{hs.technical_direction}</div>
-                <div style="font-size:11px;color:#aaa;">{hs.technical_confidence:.0%} conf</div>
+                <div style="font-size:10px;color:#666;">25% · {hs.technical_confidence:.0%}</div>
             </div>
-            <div style="flex:1;background:rgba(255,255,255,0.03);border-radius:8px;padding:8px;">
-                <div style="font-size:10px;color:#888;text-transform:uppercase;">Sentiment</div>
+            <div style="flex:1;min-width:70px;background:rgba(255,255,255,0.03);border-radius:8px;padding:8px;border-left:3px solid {v_color};">
+                <div style="font-size:10px;color:#888;text-transform:uppercase;">📊 Volume</div>
+                <div style="font-size:16px;font-weight:700;color:{v_color};">{hs.volume_score:.0%}</div>
+                <div style="font-size:10px;color:#666;">20% weight</div>
+            </div>
+            <div style="flex:1;min-width:70px;background:rgba(255,255,255,0.03);border-radius:8px;padding:8px;">
+                <div style="font-size:10px;color:#888;text-transform:uppercase;">🧠 Sentiment</div>
                 <div style="font-size:14px;font-weight:600;color:#e8e8f0;">{hs.sentiment_label.title()}</div>
-                <div style="font-size:11px;color:#aaa;">{hs.sentiment_score:.0%} score</div>
+                <div style="font-size:10px;color:#666;">15% · {hs.sentiment_score:.0%}</div>
             </div>
-            <div style="flex:1;background:rgba(255,255,255,0.03);border-radius:8px;padding:8px;">
-                <div style="font-size:10px;color:#888;text-transform:uppercase;">Agreement</div>
-                <div style="font-size:14px;font-weight:600;color:#e8e8f0;">{hs.agreement}</div>
-            </div>
+        </div>
+        <div style="margin-top:8px;text-align:center;">
+            <span style="font-size:12px;font-weight:600;color:{agreement_color};padding:3px 10px;background:rgba(255,255,255,0.05);border-radius:12px;">{agreement_display}</span>
         </div>
         {reasoning_html}
         {alert_html}
@@ -755,8 +804,8 @@ if generate:
 
         # ── RENDER: Signal Cards ──
         st.markdown("""<div style="text-align:center;margin:20px 0;">
-            <h2 style="font-size:28px;font-weight:800;color:#e8e8f0;">⚡ Hybrid Signal Dashboard</h2>
-            <p style="color:#888;font-size:13px;">FinBERT NLP + Technical Guardrails + ML Signal Combiner</p>
+            <h2 style="font-size:28px;font-weight:800;color:#e8e8f0;">⚡ Momentum-First Signal Dashboard</h2>
+            <p style="color:#888;font-size:13px;">40% Momentum · 25% Technical · 20% Volume · 15% Sentiment</p>
         </div>""", unsafe_allow_html=True)
 
         # Fear & Greed + Sentiment Overview

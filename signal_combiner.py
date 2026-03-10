@@ -75,32 +75,29 @@ class HybridSignalCombiner:
     def compute_momentum_score(
         daily_change_pct: float,
         weekly_change_pct: float = 0.0,
+        monthly_change_pct: float = 0.0,
         ma_direction: str = "NEUTRAL",
     ) -> tuple[float, str]:
         """
-        v2.1: Multi-timeframe momentum scoring.
-        Blends daily (40%) + weekly (30%) + MA trend (30%).
+        v2.8: Multi-timeframe momentum scoring.
+        Blends daily (25%) + weekly (40%) + monthly (35%).
         Reduces false signals from single-day spikes.
 
         Returns: (score, label)
         """
-        # Daily component
+        # Daily component (25%)
         daily_score = HybridSignalCombiner._daily_to_score(daily_change_pct)
 
-        # Weekly component (5-day change)
+        # Weekly component (5-day change) (40%)
         weekly_score = HybridSignalCombiner._daily_to_score(weekly_change_pct / 2.0)
         # Divide by 2 because weekly moves are typically 2x daily
 
-        # MA trend component
-        if ma_direction == "BULLISH":
-            ma_score = 0.70
-        elif ma_direction == "BEARISH":
-            ma_score = 0.30
-        else:
-            ma_score = 0.50
+        # Monthly component (20-day change) (35%)
+        # Divide by 4 because monthly moves are typically 4x daily
+        monthly_score = HybridSignalCombiner._daily_to_score(monthly_change_pct / 4.0)
 
-        # Blend: 40% daily + 30% weekly + 30% MA trend
-        score = daily_score * 0.40 + weekly_score * 0.30 + ma_score * 0.30
+        # Blend: 25% daily + 40% weekly + 35% monthly
+        score = daily_score * 0.25 + weekly_score * 0.40 + monthly_score * 0.35
         score = max(0.0, min(1.0, score))
 
         # Label
@@ -296,20 +293,27 @@ class HybridSignalCombiner:
 
         # ── Step 1: Compute component scores ──
 
-        # Get weekly change and MA direction from technical data for multi-timeframe momentum
+        # Get weekly and monthly change from technical data for multi-timeframe momentum
         index_analysis = technical.get("index_analysis") or {}
         weekly_change = index_analysis.get("weekly_change", 0.0)
-        # If index doesn't have weekly_change, try stock average
+        monthly_change = index_analysis.get("monthly_change", 0.0)
+        
+        # If index doesn't have weekly/monthly change, try stock average
         if weekly_change == 0.0:
             stock_analyses = technical.get("stock_analyses", [])
             if stock_analyses:
                 weekly_changes = [s.get("weekly_change", 0.0) for s in stock_analyses if s.get("weekly_change", 0.0) != 0.0]
                 if weekly_changes:
                     weekly_change = sum(weekly_changes) / len(weekly_changes)
+                
+                monthly_changes = [s.get("monthly_change", 0.0) for s in stock_analyses if s.get("monthly_change", 0.0) != 0.0]
+                if monthly_changes:
+                    monthly_change = sum(monthly_changes) / len(monthly_changes)
+                    
         ma_direction = index_analysis.get("ma", {}).get("signal", "NEUTRAL")
 
         momentum_score, momentum_label = self.compute_momentum_score(
-            daily_change_pct, weekly_change, ma_direction
+            daily_change_pct, weekly_change, monthly_change, ma_direction
         )
 
         tech_score, tech_label = self.compute_technical_score(technical)

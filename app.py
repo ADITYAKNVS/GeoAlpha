@@ -370,7 +370,7 @@ def analyze_with_llm(prices, nifty_data, selected_sectors, hybrid_results,
         v_score = getattr(hs, "volume_score", 0.5)
         breadth = getattr(hs, "breadth", "UNKNOWN")
 
-        signal_context += f"Momentum: score {m_score:.2f} (daily change {sector_changes.get(sector, 0.0):+.2f}%) — WEIGHT 40%\n"
+        signal_context += f"Momentum: score {m_score:.2f} (daily change {sector_changes.get(sector, 0.0):+.2f}%) — WEIGHT 40% (25% Daily, 40% Weekly, 35% Monthly)\n"
         signal_context += f"Technical: {hs.technical_direction} ({hs.technical_confidence:.0%}) — WEIGHT 25%\n"
         signal_context += f"Volume: score {v_score:.2f} — WEIGHT 20%\n"
         signal_context += f"Sentiment: {hs.sentiment_label} ({hs.sentiment_score:.0%}) — WEIGHT 15%\n"
@@ -463,7 +463,7 @@ For each sector provide:
 📰 NEWS SENTIMENT: Reference the FinBERT polarity — cite specific bullish/bearish news themes. Do NOT mention specific small headline counts.
 
 🎯 SIGNAL EXPLANATION: Explain WHY the hybrid system produced this signal
-   - Explicitly state that Momentum (40%) and Technicals (25%) are the primary drivers of the composite score.
+   - Explicitly state that Momentum (40% overall weight) is driven by a stable multi-timeframe blend (25% Daily, 40% Weekly, 35% Monthly), and Technicals are 25% of the composite score.
    - Explicitly state that Sentiment (15%) acts only as a weak filter and DOES NOT override the price trend.
    - Top Picks: Use the TOP PICKS provided above — explain each stock's specific mechanism
    - Avoid: Use the STOCKS TO AVOID provided above — explain why each suffers
@@ -486,9 +486,9 @@ For each sector provide:
     system_prompt = f"""You are a data-driven Indian stock market analyst. Your role is to EXPLAIN
 pre-computed hybrid signals, NOT to decide them.
 
-ARCHITECTURE (v2.0 — Momentum-First):
+ARCHITECTURE (v2.8 — Momentum-First):
 The signal is computed as: 40% Price Momentum + 25% Technical Indicators + 20% Volume Confirmation + 15% Sentiment.
-Price momentum is the PRIMARY signal. Sentiment is a SECONDARY filter.
+Price momentum is the PRIMARY signal and uses a stable multi-timeframe calculation (25% Daily, 40% Weekly, 35% Monthly). Sentiment is a SECONDARY filter.
 
 RULES:
 1. The signal (\U0001f7e2/\U0001f7e1/\U0001f534) has been computed by a hybrid ML system. Use it EXACTLY as provided.

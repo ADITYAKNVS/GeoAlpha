@@ -340,6 +340,16 @@ class TechnicalGuardrails:
             return 0.0
         return round(((closes[-1] - closes[-6]) / closes[-6]) * 100, 2)
 
+    # ── Monthly Change Calculator ───────────────────────────────
+    @staticmethod
+    def compute_monthly_change(closes: np.ndarray) -> float:
+        """
+        v2.8: Compute 20-day (monthly) % change for multi-timeframe momentum.
+        """
+        if len(closes) < 21:
+            return 0.0
+        return round(((closes[-1] - closes[-21]) / closes[-21]) * 100, 2)
+
     # ── Full Technical Analysis for a Ticker ──────────────────
     def analyze_ticker(self, ticker: str) -> dict:
         """Run full technical analysis on a single ticker."""
@@ -356,6 +366,7 @@ class TechnicalGuardrails:
             volume_info = self.detect_volume_anomaly(volumes)
             daily = self.compute_daily_change(closes)
             weekly_change = self.compute_weekly_change(closes)
+            monthly_change = self.compute_monthly_change(closes)
 
             # ── Composite signal ──
             score = 0.0  # -1.0 (full bearish) to +1.0 (full bullish)
@@ -439,6 +450,7 @@ class TechnicalGuardrails:
                 "volume": volume_info,
                 "daily_change": daily,
                 "weekly_change": weekly_change,
+                "monthly_change": monthly_change,
                 "reasons": reasons,
                 "status": "ok",
             }

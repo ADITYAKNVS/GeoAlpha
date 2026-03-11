@@ -32,64 +32,28 @@ def _join_or_default(values: list[str], default: str) -> str:
 def render_sector_report(payloads: list[dict], deep_dive: bool) -> str:
     sections = []
     for payload in payloads:
-        heading = f"### {payload.get('sector', 'UNKNOWN')} | Nifty: {payload.get('nifty_label', 'N/A')} | Signal: {payload.get('signal', 'NEUTRAL')}"
-        
-        primary = payload.get('primary_driver')
-        secondary = payload.get('secondary_driver')
-        driver_text = "None."
-        if primary:
-            driver_text = f"Primary ({primary.get('label', 'unknown')}): {primary.get('headline', '')} (score: {primary.get('score', 0.0):.2f})."
-        if secondary:
-            driver_text += f" Secondary ({secondary.get('label', 'unknown')}): {secondary.get('headline', '')} (score: {secondary.get('score', 0.0):.2f})."
-            
-        tech_state = payload.get('technical_state', {})
-        tech_text = (
-            f"MA trend {tech_state.get('ma_trend', 'NEUTRAL')} (spread {tech_state.get('ma_spread_pct', 0.0):+.2f}%), "
-            f"volume {tech_state.get('volume_label', 'NORMAL')} ({tech_state.get('volume_ratio', 1.0):.1f}x), "
-            f"weekly {tech_state.get('weekly_change', 0.0):+.2f}%, monthly {tech_state.get('monthly_change', 0.0):+.2f}%"
-        )
-        
-        sent_state = payload.get('sentiment_state', {})
-        sent_text = f"{sent_state.get('label', 'Neutral')}, agreement {sent_state.get('agreement', 'UNKNOWN')}, breadth {sent_state.get('breadth', 'UNKNOWN')}"
-        
-        rel_strength = payload.get('relative_strength', {})
-        rel_text = f"{rel_strength.get('sector_return', 0.0):+.2f}% today vs peer average (relative strength {rel_strength.get('vs_other_sectors', 0.0):+.2f}%)."
-        
-        pick_lines = []
-        for pick in payload.get('picks', []):
-            pick_lines.append(f"{pick.get('type', '')} {pick.get('name', '')}: {pick.get('reason', '')}")
-            
-        move_type = payload.get('move_type', 'MIXED')
-        ev_state = payload.get('evidence_state', 'SUFFICIENT_EVIDENCE')
-        conf_tier = payload.get('confidence_tier', 'Low')
-        
+        heading = f"### {payload['sector']} | Nifty: {payload['nifty_label']} | Signal: {payload['signal']}"
         base_lines = [
             heading,
-            f"Move Type: {move_type} | Evidence State: {ev_state} | Confidence: {str(conf_tier).title()}",
-            f"Drivers: {driver_text}",
-            f"Causality: {payload.get('causality_note', '')}",
-            f"Technicals: {tech_text}. Pressure: {tech_state.get('pressure_note', '')}",
-            f"Sentiment: {sent_text}",
-            f"Peers: {payload.get('peer_snapshot', '')}",
-            f"Relative Strength: {rel_text}",
-            f"Picks: {_join_or_default(pick_lines, 'No additional stock pick note.')}",
-            f"Risk: {payload.get('risk', '')}",
+            f"Move Type: {payload['move_type']} | Evidence State: {payload['evidence_state']} | Confidence: {payload['confidence']}",
+            f"Drivers: {payload['primary_driver']}. {payload['secondary_driver']}",
+            f"Causality: {payload['causality_note']}",
+            f"Technicals: {payload['technical_confirmation']}. Pressure: {payload['pressure_context']}",
+            f"Sentiment: {payload['sentiment_summary']}",
+            f"Peers: {payload['peer_snapshot']}",
+            f"Relative Strength: {payload['relative_strength_note']}",
+            f"Evidence: {_join_or_default(payload['evidence_lines'], 'No high-confidence evidence lines survived the filter.')}",
+            f"Picks: {_join_or_default(payload['pick_lines'], 'No additional stock pick note.')}",
+            f"Risk: {payload['key_risk']}",
         ]
 
         if deep_dive:
-            news_lines = []
-            for bucket, articles in payload.get('news_buckets', {}).items():
-                if articles:
-                    news_lines.append(f"{bucket}: {'; '.join(articles)}")
-                    
             deep_lines = [
-                "",
-                f"**Macro Focus:** {_join_or_default(payload.get('macro_focus', []), 'No critical macro factor supplied.')}",
-                f"**Ignore:** {_join_or_default(payload.get('macro_ignore', []), 'No explicit irrelevant factor list.')}",
-                f"**Taxonomy:** {_join_or_default(payload.get('taxonomy', []), 'none')}",
-                f"**Subsector Notes:** {_join_or_default(payload.get('subsector_notes', []), 'No subsector split supplied.')}",
-                f"**News Buckets:** {_join_or_default(news_lines, 'No bucketed news lines available.')}",
-                ""
+                f"Macro Focus: {_join_or_default(payload['macro_critical'], 'No critical macro factor supplied.')}",
+                f"Ignore: {_join_or_default(payload['macro_irrelevant'], 'No explicit irrelevant factor list.')}",
+                f"Taxonomy: {_join_or_default(payload['taxonomy'], 'none')}",
+                f"Subsector Notes: {_join_or_default(payload['subsector_notes'], 'No subsector split supplied.')}",
+                f"News Buckets: {_join_or_default(payload['news_bucket_lines'], 'No bucketed news lines available.')}",
             ]
             base_lines[2:2] = deep_lines
 
@@ -99,32 +63,16 @@ def render_sector_report(payloads: list[dict], deep_dive: bool) -> str:
 
 
 def render_stock_report(payload: dict) -> str:
-    primary = payload.get('primary_driver')
-    secondary = payload.get('secondary_driver')
-    driver_text = "None."
-    if primary:
-        driver_text = f"Primary ({primary.get('label', 'unknown')}): {primary.get('headline', '')} (score: {primary.get('score', 0.0):.2f})."
-    if secondary:
-        driver_text += f" Secondary ({secondary.get('label', 'unknown')}): {secondary.get('headline', '')} (score: {secondary.get('score', 0.0):.2f})."
-        
-    tech_state = payload.get('technical_state', {})
-    tech_text = (
-        f"MA trend {tech_state.get('ma_trend', 'NEUTRAL')} (spread {tech_state.get('ma_spread_pct', 0.0):+.2f}%), "
-        f"volume {tech_state.get('volume_label', 'NORMAL')} ({tech_state.get('volume_ratio', 1.0):.1f}x), "
-        f"weekly {tech_state.get('weekly_change', 0.0):+.2f}%, monthly {tech_state.get('monthly_change', 0.0):+.2f}%"
-    )
-    
-    rel_strength = payload.get('relative_strength', {})
-    
     return "\n".join([
-        f"### {payload.get('stock_name', 'UNKNOWN')} ({payload.get('ticker', 'UNKNOWN')}) | Signal Context: {payload.get('move_type', 'MIXED')}",
-        f"Evidence State: {payload.get('evidence_state', 'UNKNOWN')} | Daily Move: {payload.get('daily_change', 0.0):+.2f}%",
-        f"Drivers: {driver_text}",
-        f"Causality: {payload.get('causality_note', '')}",
-        f"Technicals: {tech_text}. Pressure: {tech_state.get('pressure_note', '')}",
-        f"Relative Strength: vs sector {rel_strength.get('vs_sector', 0.0):+.2f}%, vs Nifty {rel_strength.get('vs_nifty', 0.0):+.2f}%",
-        f"Peers: {payload.get('peer_snapshot', '')}",
-        f"Risk: {payload.get('risk', '')}",
+        f"### {payload['stock_name']} ({payload['ticker']}) | Signal Context: {payload['move_type']}",
+        f"Evidence State: {payload['evidence_state']} | Daily Move: {payload['daily_change']:+.2f}%",
+        f"Drivers: {payload['primary_driver']}. {payload['secondary_driver']}",
+        f"Causality: {payload['causality_note']}",
+        f"Technicals: {payload['technical_confirmation']}. Pressure: {payload['pressure_context']}",
+        f"Relative Strength: vs sector {payload['relative_strength_vs_sector']:+.2f}%, vs Nifty {payload['relative_strength_vs_nifty']:+.2f}%",
+        f"Peers: {payload['peer_snapshot']}",
+        f"Evidence: {_join_or_default(payload['evidence_lines'], 'No high-confidence stock-specific evidence lines survived the filter.')}",
+        f"Risk: {payload['key_risk']}",
     ])
 
 

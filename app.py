@@ -251,6 +251,13 @@ selected_stock = next(
 )
 
 st.sidebar.divider()
+st.sidebar.markdown("### Memory Manager")
+if st.sidebar.button("🧹 Clear cache & Reload", width="stretch"):
+    st.cache_data.clear()
+    st.cache_resource.clear()
+    st.rerun()
+
+st.sidebar.divider()
 generate = st.sidebar.button("🔍 Generate Report", width="stretch")
 
 

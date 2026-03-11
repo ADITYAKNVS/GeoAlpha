@@ -466,12 +466,68 @@ def annotate_articles_with_horizon(articles):
     return annotated
 
 
-def classify_reason_category(article):
+SECTOR_TAXONOMY_RULES = {
+    "Banking": [
+        ("credit_growth", ["credit growth", "corporate credit", "loan growth", "deposit growth", "bank pivot"]),
+        ("rates_yields", ["bond yield", "g-sec", "yield", "rate cut", "rate hike", "rbi policy"]),
+        ("liquidity", ["liquidity", "funding", "funding shift", "casa"]),
+        ("performance_context", ["bull run", "rally", "extends gains", "extends bull run"]),
+        ("earnings_commentary", ["results", "earnings", "profit", "quarter", "revenue"]),
+    ],
+    "IT": [
+        ("deal_flow", ["deal", "contract", "order", "outsourcing", "deal win"]),
+        ("tech_spending", ["ai spending", "cloud", "tech spending", "enterprise demand", "us tech spending"]),
+        ("performance_context", ["rally", "gain", "bull run", "extends gains"]),
+        ("earnings_commentary", ["results", "earnings", "profit", "quarter", "guidance"]),
+    ],
+    "Pharma": [
+        ("regulation", ["usfda", "fda", "approval", "inspection", "warning letter"]),
+        ("drug_approval", ["drug approval", "clinical trial", "anda"]),
+        ("performance_context", ["rally", "gain", "bull run"]),
+        ("earnings_commentary", ["results", "earnings", "profit", "quarter"]),
+    ],
+    "Oil & Gas": [
+        ("crude_prices", ["crude", "brent", "oil price"]),
+        ("refining_margins", ["grm", "refining margin", "marketing margin"]),
+        ("opec_policy", ["opec", "production cut", "sanction"]),
+        ("performance_context", ["rally", "gain", "bull run"]),
+    ],
+    "Metals": [
+        ("china_demand", ["china demand", "china auto", "china pmi", "china stimulus"]),
+        ("commodity_prices", ["lme", "iron ore", "copper", "aluminium", "steel"]),
+        ("performance_context", ["rally", "gain", "bull run"]),
+    ],
+    "FMCG": [
+        ("consumer_demand", ["consumer spending", "urban demand", "volume growth"]),
+        ("rural_demand", ["rural demand", "monsoon"]),
+        ("input_costs", ["input cost", "palm oil", "inflation"]),
+        ("performance_context", ["rally", "gain", "bull run"]),
+    ],
+    "Infrastructure": [
+        ("capex_pipeline", ["capex", "project pipeline", "infrastructure spending"]),
+        ("order_flow", ["order win", "tender", "contract", "project award"]),
+        ("policy_spending", ["government spending", "railway capex", "highway spending"]),
+        ("performance_context", ["rally", "gain", "bull run"]),
+    ],
+    "Gold": [
+        ("bullion_prices", ["gold price", "bullion", "etf flow"]),
+        ("safe_haven_flows", ["safe haven", "risk aversion", "central bank buying"]),
+        ("jewellery_demand", ["jewellery demand", "wedding season", "festival"]),
+        ("performance_context", ["rally", "gain", "bull run"]),
+    ],
+}
+
+
+def classify_reason_category(article, sector=None):
     text = f"{article.get('headline', '')} {article.get('summary', '')}".lower()
+    if sector:
+        for label, keywords in SECTOR_TAXONOMY_RULES.get(sector, []):
+            if any(token in text for token in keywords):
+                return label
     if any(token in text for token in ("court orders", "court order", "embassy", "drama platform", "entertainment", "streaming platform")):
         return "macro"
     if any(token in text for token in ("earnings", "results", "profit", "revenue", "guidance", "quarter", "ebitda")):
-        return "earnings"
+        return "earnings_commentary"
     if any(token in text for token in ("approval", "policy", "regulation", "regulatory", "rbi", "usfda", "tax", "duty", "ministry")):
         return "regulation"
     if any(token in text for token in ("order win", "contract", "deal", "project award", "tender", "order inflow")):
@@ -483,6 +539,38 @@ def classify_reason_category(article):
     if article.get("bucket") == "regulatory":
         return "regulation"
     return "sector sympathy"
+
+
+def infer_news_bucket_label(article, sector=None):
+    text = f"{article.get('headline', '')} {article.get('summary', '')}".lower()
+    bucket = article.get("bucket", "sectoral")
+
+    if any(token in text for token in ("rbi", "credit growth", "deposit growth", "bond yield", "g-sec", "india inc")):
+        return "domestic_macro"
+    if bucket == "regulatory":
+        return "regulatory"
+    if bucket == "global_macro":
+        return "global_macro"
+    return "sectoral"
+
+
+def confidence_tier(score):
+    if score >= 0.75:
+        return "HIGH"
+    if score >= 0.58:
+        return "MODERATE"
+    return "LOW"
+
+
+def format_sentiment_state(label, score, relevant_count):
+    base = label.title() if label else "Neutral"
+    if relevant_count < 4:
+        if base.lower() == "positive":
+            return f"Positive skew ({relevant_count} high-relevance articles)"
+        if base.lower() == "negative":
+            return f"Negative skew ({relevant_count} high-relevance articles)"
+        return f"Mixed/neutral ({relevant_count} high-relevance articles)"
+    return f"{base} ({score:.0%})"
 
 
 def derive_event_taxonomy(ranked_evidence, move_type, technical=None, contradiction=False):
@@ -1011,55 +1099,89 @@ def build_sector_analysis_payloads(selected_sectors, hybrid_results, sector_doss
         hs = hybrid_results[sector]
         dossier = sector_dossiers[sector]
         tech_details = hs.technical_details or {}
+        
         other_sector_changes = [sector_changes[s] for s in selected_sectors if s != sector]
         peer_avg = sum(other_sector_changes) / len(other_sector_changes) if other_sector_changes else sector_changes.get(sector, 0.0)
-        relative_strength = sector_changes.get(sector, 0.0) - peer_avg
+        relative_strength_vs_others = sector_changes.get(sector, 0.0) - peer_avg
+        
         top_picks = tech_details.get("top_picks", [])
         avoid_picks = tech_details.get("avoid_picks", [])
         macro_weights = tech_details.get("macro_weights", {})
         macro_critical = [key for key, value in macro_weights.items() if value >= 0.7]
         macro_irrelevant = [key for key, value in macro_weights.items() if value < 0.2]
+        
         subsector_notes = []
         for sub_data in tech_details.get("subsectors", {}).values():
             subsector_notes.append(
                 f"{sub_data['label']}: {sub_data['direction']} ({sub_data['score']:+.2f})"
             )
+            
+        ranked_evidence = dossier.get("ranked_evidence", [])
+        primary_driver = secondary_driver = None
+        if len(ranked_evidence) > 0:
+            primary_driver = {
+                "label": ranked_evidence[0].get("reason_category", "unknown"),
+                "headline": ranked_evidence[0].get("headline", ""),
+                "score": ranked_evidence[0].get("reason_score", 0.0)
+            }
+        if len(ranked_evidence) > 1:
+            secondary_driver = {
+                "label": ranked_evidence[1].get("reason_category", "unknown"),
+                "headline": ranked_evidence[1].get("headline", ""),
+                "score": ranked_evidence[1].get("reason_score", 0.0)
+            }
+            
+        index_analysis = tech_details.get("index_analysis") or {}
+        volume_data = index_analysis.get("volume", {})
+        ma_data = index_analysis.get("ma", {})
+        
+        bucketed_news = {"sectoral": [], "domestic_macro": [], "regulatory": []}
+        for article in sector_news.get(sector, []):
+            bucket_label = infer_news_bucket_label(article, sector)
+            if bucket_label in bucketed_news:
+                bucketed_news[bucket_label].append(article.get("headline", ""))
+            else:
+                bucketed_news["sectoral"].append(article.get("headline", ""))
 
         payloads.append({
             "sector": sector,
             "nifty_label": nifty_data.get(sector, "N/A"),
             "signal": hs.signal,
-            "confidence": f"{hs.confidence:.0%}",
             "move_type": dossier.get("move_type", "MIXED"),
             "evidence_state": dossier.get("evidence_state", "SUFFICIENT_EVIDENCE"),
-            "primary_driver": dossier.get("primary_driver", ""),
-            "secondary_driver": dossier.get("secondary_driver", ""),
-            "technical_confirmation": dossier.get("technical_confirmation", ""),
-            "pressure_context": dossier.get("pressure_context", ""),
-            "causality_note": dossier.get("causality_note", ""),
-            "key_risk": dossier.get("key_risk", ""),
-            "peer_snapshot": dossier.get("peer_snapshot", ""),
-            "sentiment_summary": (
-                f"{hs.sentiment_label.title()} ({hs.sentiment_score:.0%}), "
-                f"agreement {hs.agreement}, breadth {getattr(hs, 'breadth', 'UNKNOWN')}"
-            ),
-            "relative_strength_note": (
-                f"{sector_changes.get(sector, 0.0):+.2f}% today vs peer average {peer_avg:+.2f}% "
-                f"(relative strength {relative_strength:+.2f}%)."
-            ),
-            "evidence_lines": [
-                f"{item['reason_category']} ({describe_time_horizon(item.get('time_horizon'))}, score {item['reason_score']:.2f}): {item['headline']}"
-                for item in dossier.get("ranked_evidence", [])[:3]
-            ],
-            "pick_lines": (
-                [f"Top pick {pick['name']}: {pick['reason']}" for pick in top_picks[:2]] +
-                [f"Avoid {pick['name']}: {pick['reason']}" for pick in avoid_picks[:2]]
-            ),
-            "macro_critical": macro_critical,
-            "macro_irrelevant": macro_irrelevant,
+            "confidence_tier": confidence_tier(hs.confidence),
+            "macro_focus": macro_critical,
+            "macro_ignore": macro_irrelevant,
             "taxonomy": dossier.get("taxonomy", []),
             "subsector_notes": subsector_notes,
-            "news_bucket_lines": build_sector_news_bucket_lines(sector_news.get(sector, [])),
+            "news_buckets": {k: v[:3] for k, v in bucketed_news.items() if v},
+            "primary_driver": primary_driver,
+            "secondary_driver": secondary_driver,
+            "causality_note": dossier.get("causality_note", ""),
+            "technical_state": {
+                "ma_trend": ma_data.get("signal", "NEUTRAL") if isinstance(ma_data, dict) else "NEUTRAL",
+                "ma_spread_pct": ma_data.get("spread_pct", 0.0) if isinstance(ma_data, dict) else 0.0,
+                "volume_label": volume_data.get("signal", "NORMAL") if isinstance(volume_data, dict) else "NORMAL",
+                "volume_ratio": volume_data.get("ratio", 1.0) if isinstance(volume_data, dict) else 1.0,
+                "weekly_change": index_analysis.get("weekly_change", 0.0) if isinstance(index_analysis, dict) else 0.0,
+                "monthly_change": index_analysis.get("monthly_change", 0.0) if isinstance(index_analysis, dict) else 0.0,
+                "pressure_note": build_pressure_language(tech_details),
+            },
+            "sentiment_state": {
+                "label": format_sentiment_state(hs.sentiment_label, hs.sentiment_score, getattr(hs, 'relevant_count', 0)),
+                "agreement": hs.agreement,
+                "breadth": getattr(hs, 'breadth', 'UNKNOWN'),
+            },
+            "peer_snapshot": dossier.get("peer_snapshot", ""),
+            "relative_strength": {
+                "sector_return": sector_changes.get(sector, 0.0),
+                "vs_other_sectors": relative_strength_vs_others,
+            },
+            "picks": (
+                [{"name": p["name"], "reason": p["reason"], "type": "Top Pick"} for p in top_picks[:2] if isinstance(p, dict)] +
+                [{"name": p["name"], "reason": p["reason"], "type": "Avoid"} for p in avoid_picks[:2] if isinstance(p, dict)]
+            ),
+            "risk": dossier.get("key_risk", ""),
         })
 
     return payloads
@@ -1067,6 +1189,46 @@ def build_sector_analysis_payloads(selected_sectors, hybrid_results, sector_doss
 
 def build_stock_analysis_payload(stock_dossier):
     payload = dict(stock_dossier)
+    
+    ranked_evidence = stock_dossier.get("ranked_evidence", [])
+    primary_driver = secondary_driver = None
+    if len(ranked_evidence) > 0:
+        primary_driver = {
+            "label": ranked_evidence[0].get("reason_category", "unknown"),
+            "headline": ranked_evidence[0].get("headline", ""),
+            "score": ranked_evidence[0].get("reason_score", 0.0)
+        }
+    if len(ranked_evidence) > 1:
+        secondary_driver = {
+            "label": ranked_evidence[1].get("reason_category", "unknown"),
+            "headline": ranked_evidence[1].get("headline", ""),
+            "score": ranked_evidence[1].get("reason_score", 0.0)
+        }
+        
+    technical = stock_dossier.get("technical_analysis", {})
+    index_analysis = technical.get("index_analysis") or {}
+    volume_data = index_analysis.get("volume", {})
+    ma_data = index_analysis.get("ma", {})
+    
+    payload.update({
+        "primary_driver": primary_driver,
+        "secondary_driver": secondary_driver,
+        "technical_state": {
+            "ma_trend": ma_data.get("signal", "NEUTRAL") if isinstance(ma_data, dict) else "NEUTRAL",
+            "ma_spread_pct": ma_data.get("spread_pct", 0.0) if isinstance(ma_data, dict) else 0.0,
+            "volume_label": volume_data.get("signal", "NORMAL") if isinstance(volume_data, dict) else "NORMAL",
+            "volume_ratio": volume_data.get("ratio", 1.0) if isinstance(volume_data, dict) else 1.0,
+            "weekly_change": index_analysis.get("weekly_change", 0.0) if isinstance(index_analysis, dict) else 0.0,
+            "monthly_change": index_analysis.get("monthly_change", 0.0) if isinstance(index_analysis, dict) else 0.0,
+            "pressure_note": stock_dossier.get("pressure_context", ""),
+        },
+        "relative_strength": {
+            "vs_sector": stock_dossier.get("relative_strength_vs_sector", 0.0),
+            "vs_nifty": stock_dossier.get("relative_strength_vs_nifty", 0.0),
+        },
+        "risk": stock_dossier.get("key_risk", "")
+    })
+    
     payload["evidence_lines"] = [
         f"{item['reason_category']} ({describe_time_horizon(item.get('time_horizon'))}, score {item['reason_score']:.2f}): {item['headline']}"
         for item in stock_dossier.get("ranked_evidence", [])[:3]

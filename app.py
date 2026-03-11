@@ -1459,6 +1459,10 @@ RULES:
 18. NO CLEAR CATALYST RULE: If the daily price move is strictly within -1.5% to +1.5% AND volume is BELOW_AVERAGE (<1.0x), classify the Move Type as "POSITIONING / LOW-CONVICTION MOVE" and explicitly state "No clear catalyst detected."
     - Explain that the sector is experiencing minor profit taking, index flows, or rotation rather than structural changes or geopolitical shocks.
     - NEVER force a geopolitical or breaking news narrative on a low volume, low conviction day.
+19. DEFENSIVE ROTATION (PHARMA/FMCG/IT): If historically defensive sectors (like Pharma) show small positive performance (+0.1% to +1.0%) on a day when high-beta sectors (like Banking or Metals) are falling, explicitly call it "Defensive Rotation" or "Selective Accumulation."
+    - DO NOT force background news (like minor clinical trials or generic approvals) to be the primary catalyst.
+    - Explicitly state: "The sector's resilience likely reflects defensive capital rotation rather than a single news catalyst. News provides a supportive backdrop rather than a true driver."
+20. SENTIMENT FORMATTING: If the sentiment score is > 65%, NEVER label it as "neutral". Word it as "mildly positive", "positive skew", or "limited bearish coverage". Only use "neutral" if the raw score is between 45% and 55%.
 
 {output_instructions}
 

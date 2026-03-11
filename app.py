@@ -1456,6 +1456,9 @@ RULES:
 15. VOLUME CLAIMS: A 1.2x-2.0x volume reading is only elevated activity or selling/buying pressure. Do not call it institutional buying/selling unless stronger evidence is explicitly supplied.
 16. DISTRIBUTION / ACCUMULATION: Treat these as hypotheses only when multi-day price-volume weakness/strength is present. Otherwise say "possible pressure" or "price-news divergence".
 17. TIME HORIZON: Respect the supplied article horizons. Immediate macro risk can outweigh medium-term positive news without being a true contradiction.
+18. NO CLEAR CATALYST RULE: If the daily price move is strictly within -1.5% to +1.5% AND volume is BELOW_AVERAGE (<1.0x), classify the Move Type as "POSITIONING / LOW-CONVICTION MOVE" and explicitly state "No clear catalyst detected."
+    - Explain that the sector is experiencing minor profit taking, index flows, or rotation rather than structural changes or geopolitical shocks.
+    - NEVER force a geopolitical or breaking news narrative on a low volume, low conviction day.
 
 {output_instructions}
 

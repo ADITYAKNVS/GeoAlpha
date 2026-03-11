@@ -44,7 +44,7 @@ gemini_client = google_genai.Client(api_key=GEMINI_API_KEY)
 
 # ── ML Engine Singletons (cached) ──
 @st.cache_resource
-def load_sentiment_engine():
+def load_sentiment_engine_v2():
     return SentimentEngine()
 
 @st.cache_resource
@@ -1817,7 +1817,7 @@ if generate:
 
         # Step 2: Run FinBERT sentiment analysis
         with st.spinner("🧠 Running FinBERT sentiment analysis..."):
-            engine = load_sentiment_engine()
+            engine = load_sentiment_engine_v2()
             all_headlines = [
                 f"{article['headline']}. {article.get('summary', '')}".strip()
                 for article in global_articles + indian_articles

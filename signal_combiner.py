@@ -12,7 +12,7 @@ Signal Hierarchy (by weight):
 
 Key Design Principles:
   - LLM never decides signals, only explains them
-  - Negative sentiment + rising price = bullish (institutional buying)
+  - Negative sentiment + rising price = bullish divergence / absorption
   - Stock picks must pass a momentum gate
   - Market breadth modulates confidence
 """
@@ -80,24 +80,37 @@ class HybridSignalCombiner:
     ) -> tuple[float, str]:
         """
         v2.8: Multi-timeframe momentum scoring.
-        Blends daily (25%) + weekly (40%) + monthly (35%).
-        Reduces false signals from single-day spikes.
+        Blends daily (25%) + weekly (35%) + monthly (25%) + MA trend bias (15%).
+        Reduces false signals from single-day spikes while allowing MA direction
+        to tilt the score instead of being ignored.
 
         Returns: (score, label)
         """
         # Daily component (25%)
         daily_score = HybridSignalCombiner._daily_to_score(daily_change_pct)
 
-        # Weekly component (5-day change) (40%)
+        # Weekly component (5-day change) (35%)
         weekly_score = HybridSignalCombiner._daily_to_score(weekly_change_pct / 2.0)
         # Divide by 2 because weekly moves are typically 2x daily
 
-        # Monthly component (20-day change) (35%)
+        # Monthly component (20-day change) (25%)
         # Divide by 4 because monthly moves are typically 4x daily
         monthly_score = HybridSignalCombiner._daily_to_score(monthly_change_pct / 4.0)
 
-        # Blend: 25% daily + 40% weekly + 35% monthly
-        score = daily_score * 0.25 + weekly_score * 0.40 + monthly_score * 0.35
+        if ma_direction == "BULLISH":
+            ma_score = 0.75
+        elif ma_direction == "BEARISH":
+            ma_score = 0.20
+        else:
+            ma_score = 0.50
+
+        # Blend: 25% daily + 35% weekly + 25% monthly + 15% MA bias
+        score = (
+            daily_score * 0.25 +
+            weekly_score * 0.35 +
+            monthly_score * 0.25 +
+            ma_score * 0.15
+        )
         score = max(0.0, min(1.0, score))
 
         # Label
@@ -170,8 +183,8 @@ class HybridSignalCombiner:
         Convert FinBERT sentiment into a 0.0–1.0 score.
         CRITICAL: Sentiment-price DIVERGENCE is a signal, not noise.
 
-        - Negative sentiment + rising price → BULLISH (institutional buying)
-        - Positive sentiment + falling price → BEARISH (retail trap)
+        - Negative sentiment + rising price → BULLISH divergence / absorption
+        - Positive sentiment + falling price → BEARISH divergence / distribution risk
         - Aligned sentiment → confirms direction
 
         Returns: (score, label)
@@ -204,13 +217,13 @@ class HybridSignalCombiner:
         pos_pct = sentiment.get("positive_pct", 0.0)
 
         if label == "negative" and daily_change_pct > 0.5 and neg_pct >= 60.0:
-            # Market rising DESPITE heavily negative news → institutional buying
+            # Market rising despite heavily negative news → bullish divergence / absorption
             divergence_boost = min(0.20, raw_score * 0.20)  # up to +0.20
             score = 0.60 + divergence_boost
             return (score, "DIVERGENCE_BULLISH")
 
         if label == "positive" and daily_change_pct < -0.5 and pos_pct >= 60.0:
-            # Market falling DESPITE heavily positive news → distribution/retail trap
+            # Market falling despite heavily positive news → bearish divergence / distribution risk
             divergence_penalty = min(0.20, raw_score * 0.20)
             score = 0.40 - divergence_penalty
             return (score, "DIVERGENCE_BEARISH")
@@ -452,15 +465,15 @@ class HybridSignalCombiner:
         # Divergence explanation
         if sent_label == "DIVERGENCE_BULLISH":
             reasoning.append(
-                f"🔥 INSTITUTIONAL SIGNAL: Price rising {daily_change_pct:+.2f}% "
-                f"DESPITE negative sentiment ({raw_sent_score:.0%}). "
-                f"Smart money buying what retail fears — BULLISH signal."
+                f"🔥 BULLISH DIVERGENCE: Price rising {daily_change_pct:+.2f}% "
+                f"despite negative sentiment ({raw_sent_score:.0%}). "
+                f"This suggests absorption/resilience, not proven institutional buying."
             )
         elif sent_label == "DIVERGENCE_BEARISH":
             reasoning.append(
-                f"⚠️ DISTRIBUTION SIGNAL: Price falling {daily_change_pct:+.2f}% "
-                f"DESPITE positive sentiment ({raw_sent_score:.0%}). "
-                f"Institutions distributing while retail buys — BEARISH signal."
+                f"⚠️ BEARISH DIVERGENCE: Price falling {daily_change_pct:+.2f}% "
+                f"despite positive sentiment ({raw_sent_score:.0%}). "
+                f"This suggests selling pressure or distribution risk, not confirmed distribution."
             )
 
         # Breadth
@@ -478,11 +491,11 @@ class HybridSignalCombiner:
         # Crash/Rally
         if crash_warning:
             reasoning.append(
-                f"🚨 CRASH WARNING: Large drop + institutional selling + bearish technicals"
+                f"🚨 CRASH WARNING: Large drop + elevated selling pressure + bearish technicals"
             )
         if rally_alert:
             reasoning.append(
-                f"🚀 RALLY ALERT: Large rally + institutional buying + bullish technicals"
+                f"🚀 RALLY ALERT: Large rally + elevated buying pressure + bullish technicals"
             )
 
         # Composite score

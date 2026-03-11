@@ -260,8 +260,8 @@ class TechnicalGuardrails:
     def detect_volume_anomaly(volumes: np.ndarray) -> dict:
         """
         Flag unusual volume (> 1.5x 20-day average).
-        High volume on down move = institutional selling
-        High volume on up move = institutional buying
+        High volume on down move = elevated selling pressure
+        High volume on up move = elevated buying pressure
 
         FIX v2.1: Handles zero-volume data (sector indices don't have volume).
         """
@@ -350,6 +350,60 @@ class TechnicalGuardrails:
             return 0.0
         return round(((closes[-1] - closes[-21]) / closes[-21]) * 100, 2)
 
+    @staticmethod
+    def compute_gap_context(opens: np.ndarray, closes: np.ndarray) -> dict:
+        if len(opens) < 1 or len(closes) < 2:
+            return {"gap_pct": 0.0, "abs_gap_pct": 0.0, "direction": "flat"}
+
+        gap_pct = ((opens[-1] - closes[-2]) / closes[-2]) * 100
+        return {
+            "gap_pct": round(gap_pct, 2),
+            "abs_gap_pct": round(abs(gap_pct), 2),
+            "direction": "gap_up" if gap_pct > 0.15 else "gap_down" if gap_pct < -0.15 else "flat",
+        }
+
+    @staticmethod
+    def compute_breakout_context(highs: np.ndarray, lows: np.ndarray, closes: np.ndarray) -> dict:
+        if len(closes) < 21:
+            return {"state": "INSIDE_RANGE", "distance_pct": 0.0}
+
+        recent_high = np.max(highs[-21:-1])
+        recent_low = np.min(lows[-21:-1])
+        latest_close = closes[-1]
+
+        if latest_close > recent_high:
+            distance_pct = ((latest_close - recent_high) / recent_high) * 100
+            state = "BREAKOUT"
+        elif latest_close < recent_low:
+            distance_pct = ((latest_close - recent_low) / recent_low) * 100
+            state = "BREAKDOWN"
+        else:
+            upper_distance = ((recent_high - latest_close) / recent_high) * 100 if recent_high else 0.0
+            lower_distance = ((latest_close - recent_low) / recent_low) * 100 if recent_low else 0.0
+            distance_pct = min(upper_distance, lower_distance)
+            state = "INSIDE_RANGE"
+
+        return {
+            "state": state,
+            "distance_pct": round(distance_pct, 2),
+            "recent_high": round(float(recent_high), 2),
+            "recent_low": round(float(recent_low), 2),
+        }
+
+    @staticmethod
+    def compute_intraday_context(highs: np.ndarray, lows: np.ndarray) -> dict:
+        if len(highs) < 21 or len(lows) < 21:
+            return {"range_pct": 0.0, "range_expansion": 1.0}
+
+        latest_range = highs[-1] - lows[-1]
+        avg_range = np.mean(highs[-21:-1] - lows[-21:-1])
+        range_expansion = (latest_range / avg_range) if avg_range else 1.0
+
+        return {
+            "range_pct": round(float(latest_range), 2),
+            "range_expansion": round(float(range_expansion), 2),
+        }
+
     # ── Full Technical Analysis for a Ticker ──────────────────
     def analyze_ticker(self, ticker: str) -> dict:
         """Run full technical analysis on a single ticker."""
@@ -359,6 +413,9 @@ class TechnicalGuardrails:
                 return self._neutral_result(ticker, "insufficient data")
 
             closes = data["Close"].values.astype(float)
+            opens = data["Open"].values.astype(float)
+            highs = data["High"].values.astype(float)
+            lows = data["Low"].values.astype(float)
             volumes = data["Volume"].values.astype(float)
 
             rsi = self.compute_rsi(closes)
@@ -367,6 +424,9 @@ class TechnicalGuardrails:
             daily = self.compute_daily_change(closes)
             weekly_change = self.compute_weekly_change(closes)
             monthly_change = self.compute_monthly_change(closes)
+            gap_context = self.compute_gap_context(opens, closes)
+            breakout_context = self.compute_breakout_context(highs, lows, closes)
+            intraday_context = self.compute_intraday_context(highs, lows)
 
             # ── Composite signal ──
             score = 0.0  # -1.0 (full bearish) to +1.0 (full bullish)
@@ -419,7 +479,7 @@ class TechnicalGuardrails:
                 score += 0.20 * vol_direction
                 reasons.append(
                     f"Volume {volume_info['ratio']}x avg — "
-                    f"{'institutional buying' if vol_direction > 0 else 'institutional selling'}"
+                    f"{'elevated buying pressure' if vol_direction > 0 else 'elevated selling pressure'}"
                 )
             elif not volume_info.get("data_valid", True):
                 reasons.append("Volume data unavailable for this index")
@@ -429,6 +489,16 @@ class TechnicalGuardrails:
                 change_dir = 1 if daily["change_pct"] > 0 else -1
                 score += 0.15 * change_dir
                 reasons.append(f"Extreme move {daily['change_pct']}%")
+
+            if breakout_context["state"] == "BREAKOUT":
+                score += 0.12
+                reasons.append(f"Breakout above 20-day high ({breakout_context['distance_pct']}%)")
+            elif breakout_context["state"] == "BREAKDOWN":
+                score -= 0.12
+                reasons.append(f"Breakdown below 20-day low ({breakout_context['distance_pct']}%)")
+
+            if gap_context["abs_gap_pct"] >= 1.0:
+                reasons.append(f"Opening gap {gap_context['gap_pct']:+.2f}%")
 
             # Classify final direction
             if score > 0.15:
@@ -451,6 +521,9 @@ class TechnicalGuardrails:
                 "daily_change": daily,
                 "weekly_change": weekly_change,
                 "monthly_change": monthly_change,
+                "gap": gap_context,
+                "breakout": breakout_context,
+                "intraday_context": intraday_context,
                 "reasons": reasons,
                 "status": "ok",
             }
@@ -704,6 +777,9 @@ class TechnicalGuardrails:
             "ma": {"signal": "NEUTRAL", "strength": 0.0, "ma20": 0, "ma50": 0, "spread_pct": 0, "crossover": "N/A"},
             "volume": {"is_anomaly": False, "ratio": 1.0, "signal": "NORMAL"},
             "daily_change": {"change_pct": 0.0, "volatility_class": "normal", "direction": "flat"},
+            "gap": {"gap_pct": 0.0, "abs_gap_pct": 0.0, "direction": "flat"},
+            "breakout": {"state": "INSIDE_RANGE", "distance_pct": 0.0},
+            "intraday_context": {"range_pct": 0.0, "range_expansion": 1.0},
             "reasons": [f"Data unavailable: {reason}"],
             "status": "error",
         }

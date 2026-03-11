@@ -18,3 +18,6 @@ build/
 *.pt
 *.bin
 *.safetensors
+API_KEYS.txt
+.env
+evaluation_cases.jsonl

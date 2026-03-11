@@ -161,6 +161,16 @@ class TestMultiTimeframeMomentum:
         score, label = combiner.compute_momentum_score(1.5)
         assert 0.45 <= score <= 0.75  # Reasonable range
 
+    def test_ma_direction_tilts_momentum(self, combiner):
+        """Bullish MA should score above bearish MA when price changes are identical."""
+        bullish_score, _ = combiner.compute_momentum_score(
+            0.5, weekly_change_pct=1.0, monthly_change_pct=2.0, ma_direction="BULLISH"
+        )
+        bearish_score, _ = combiner.compute_momentum_score(
+            0.5, weekly_change_pct=1.0, monthly_change_pct=2.0, ma_direction="BEARISH"
+        )
+        assert bullish_score > bearish_score
+
 
 # ══════════════════════════════════════════════════
 # TEST: Volume scoring — especially NO_DATA fix

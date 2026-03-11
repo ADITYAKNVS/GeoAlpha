@@ -1363,7 +1363,8 @@ For each sector provide:
 
 🧭 MOVE TYPE:
   - Use the supplied movement classification exactly.
-  - If it is TECHNICAL_ONLY, do not force a fake headline-driven explanation.
+  - If the move is TECHNICAL_ONLY or widely diverges from the news (MIXED), explicitly state that near-term positioning and institutional flows dominated the session.
+  - Do NOT force a fake headline-driven explanation if the price moved against the news.
   - If it is NEWS_DRIVEN, lead with the ranked evidence.
 
 🌍 GLOBAL / REGULATORY / SECTOR NEWS DRIVERS:
@@ -1376,11 +1377,14 @@ For each sector provide:
 🏭 FUNDAMENTAL ANALYSIS: Company-level impact, margins, supply chains
   - If SUBSECTOR DIVERGENCE is flagged, you MUST explain which subsector benefits and which suffers, and WHY.
   - For Oil & Gas: Always separate upstream (ONGC, Oil India) vs downstream (BPCL, HPCL, IOC) impact.
+  - If there is no divergence, explicitly state that the move suggests sector-wide positioning rather than company-specific catalysts.
   - DO NOT list Top Picks or Stocks to Avoid here. Reserve those for the SIGNAL EXPLANATION section ONLY.
 
 🔄 RELATIVE STRENGTH: Compare this sector's daily % change against the other analyzed sectors to identify if capital is rotating IN or OUT compared to peers.
 
 📰 NEWS SENTIMENT: Reference the FinBERT polarity — cite specific bullish/bearish news themes. Do NOT mention specific small headline counts.
+  - If there is a bearish sentiment-price divergence (good news but falling prices), explicitly state this often signals institutional distribution or capital rotation out of the sector.
+  - If there is a bullish divergence (bad news but rising prices), cite price absorption or institutional accumulation.
 
 🎯 SIGNAL EXPLANATION: Explain WHY the hybrid system produced this signal
    - Explicitly state that Momentum (40% overall weight) is driven by a stable multi-timeframe blend (25% Daily, 35% Weekly, 25% Monthly, 15% MA Bias), and Technicals are 25% of the composite score.
@@ -1398,9 +1402,9 @@ For each sector provide:
 
 - Reasoning: [3 points — technical + sentiment + ONLY relevant macro factors]
 - IMPORTANT: Only reference macro factors marked as CRITICAL. Do NOT use IRRELEVANT factors.
-- Move Type: Use the supplied classification. If it says TECHNICAL_ONLY, explain the move as technical/flow-driven and do not invent a news catalyst.
-- News Drivers: Use the supplied sector/global/regulatory news buckets and mention 1-2 concrete themes. Do NOT say "no geopolitical headlines" when other relevant sector or policy news exists.
-- If SUBSECTOR DIVERGENCE flagged: Explain which subsector benefits vs suffers.
+- Move Type: Use the supplied classification. If it says TECHNICAL_ONLY or widely diverges from the news, explicitly state that the move was driven by near-term institutional positioning and capital flows. Do NOT invent a news catalyst if price moved against the news.
+- News Drivers: Use the supplied sector/global/regulatory news buckets and mention 1-2 concrete themes. 
+- If SUBSECTOR DIVERGENCE flagged: Explain which subsector benefits vs suffers. If no divergence, explicitly state the move suggests sector-wide positioning rather than company-specific catalysts.
 - \U0001f504 RELATIVE STRENGTH: Compare this sector's daily % change against the other analyzed sectors to identify capital rotation.
 - Top Picks: Use the provided picks with their specific reasons. Explain WHY each stock benefits/suffers today.
 """
@@ -1435,13 +1439,14 @@ RULES:
    - DO NOT USE words like "capex", "margins", "subsidiary", "inflation", or "valuation" unless explicitly present in the provided reasoning data.
    - NEVER claim that sentiment or news "overrides" the technical trend. Mathematically, Momentum is 40% and Sentiment is only 15%. Sentiment is a mathematically weak filter.
    - If the data says a stock is bullish, DO NOT contradict it with your own analysis.
-10. SENTIMENT-PRICE DIVERGENCE: If flagged as DIVERGENCE_BULLISH, explain this as bullish divergence / price absorption,
-    not proven institutional buying. If flagged as DIVERGENCE_BEARISH, explain it as bearish divergence / selling pressure,
-    not confirmed distribution unless multi-day evidence is supplied.
+10. SENTIMENT-PRICE DIVERGENCE (CRITICAL): If flagged as DIVERGENCE_BULLISH or DIVERGENCE_BEARISH, STOP forcing the news to explain the price move.
+    - Real markets are driven by institutional positioning, not just headlines.
+    - If news is positive but price falls (DIVERGENCE_BEARISH), explicitly state that institutional flows and near-term positioning dominated the session, leading to distribution despite positive news.
+    - If news is negative but price rises (DIVERGENCE_BULLISH), attribute the move to price absorption, capital rotation, or technical buying overriding the bad news.
 11. NEWS USAGE: The supplied sector news is already bucketed into global macro, regulatory, and sectoral drivers.
-    - If any bucket is populated, use it.
+    - If any bucket is populated, use it to establish the fundamental context.
     - Prefer concrete article themes over generic fallback language.
-    - Never write that there are no relevant drivers when bucketed articles exist.
+    - NEVER invent a news catalyst for a technical breakdown/breakout. Provide the news for context, but attribute the daily move to flows/positioning if the news contradicts the move.
 12. DRIVER RANKING: Each sector also includes a movement classification plus ranked evidence.
     - Lead with the Primary Driver when it is credible.
     - Mention Secondary Driver only if it adds information.

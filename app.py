@@ -21,6 +21,14 @@ from technical_guardrails import (
     STOCK_PICK_REASONS,
 )
 from signal_combiner import HybridSignalCombiner
+from analysis_writer import (
+    render_sector_report,
+    render_stock_report,
+    sector_writer_prompts,
+    stock_writer_prompts,
+    validate_sector_report,
+    validate_stock_report,
+)
 
 # ── API Keys (loaded from .env — never hardcode secrets!) ──
 import os
@@ -955,6 +963,110 @@ def build_evaluation_cases(run_timestamp, sector_dossiers, stock_dossier=None):
     return cases
 
 
+def build_market_context_payload(prices, global_sentiment, nasdaq_text):
+    return {
+        "oil": prices.get("oil", "N/A"),
+        "gold": prices.get("gold", "N/A"),
+        "usd_inr": prices.get("usd_inr", "N/A"),
+        "bond_10y": prices.get("bond_10y", "N/A"),
+        "india_gsec": prices.get("india_gsec", "N/A"),
+        "nasdaq": nasdaq_text,
+        "global_sentiment_label": global_sentiment.get("aggregate_label", "neutral"),
+        "global_sentiment_score": f"{global_sentiment.get('aggregate_score', 0.5):.0%}",
+    }
+
+
+def build_sector_news_bucket_lines(articles):
+    if not articles:
+        return []
+
+    bucket_labels = {
+        "global_macro": "global macro",
+        "regulatory": "regulatory",
+        "sectoral": "sectoral",
+    }
+    bucketed = {"global_macro": [], "regulatory": [], "sectoral": []}
+    for article in articles:
+        bucketed.setdefault(article.get("bucket", "sectoral"), []).append(article)
+
+    lines = []
+    for bucket in ("global_macro", "regulatory", "sectoral"):
+        if not bucketed.get(bucket):
+            continue
+        article_titles = "; ".join(article["headline"] for article in bucketed[bucket][:2])
+        lines.append(f"{bucket_labels[bucket]}: {article_titles}")
+    return lines
+
+
+def build_sector_analysis_payloads(selected_sectors, hybrid_results, sector_dossiers, sector_changes, nifty_data, sector_news):
+    payloads = []
+    for sector in selected_sectors:
+        hs = hybrid_results[sector]
+        dossier = sector_dossiers[sector]
+        tech_details = hs.technical_details or {}
+        other_sector_changes = [sector_changes[s] for s in selected_sectors if s != sector]
+        peer_avg = sum(other_sector_changes) / len(other_sector_changes) if other_sector_changes else sector_changes.get(sector, 0.0)
+        relative_strength = sector_changes.get(sector, 0.0) - peer_avg
+        top_picks = tech_details.get("top_picks", [])
+        avoid_picks = tech_details.get("avoid_picks", [])
+        macro_weights = tech_details.get("macro_weights", {})
+        macro_critical = [key for key, value in macro_weights.items() if value >= 0.7]
+        macro_irrelevant = [key for key, value in macro_weights.items() if value < 0.2]
+        subsector_notes = []
+        for sub_data in tech_details.get("subsectors", {}).values():
+            subsector_notes.append(
+                f"{sub_data['label']}: {sub_data['direction']} ({sub_data['score']:+.2f})"
+            )
+
+        payloads.append({
+            "sector": sector,
+            "nifty_label": nifty_data.get(sector, "N/A"),
+            "signal": hs.signal,
+            "confidence": f"{hs.confidence:.0%}",
+            "move_type": dossier.get("move_type", "MIXED"),
+            "evidence_state": dossier.get("evidence_state", "SUFFICIENT_EVIDENCE"),
+            "primary_driver": dossier.get("primary_driver", ""),
+            "secondary_driver": dossier.get("secondary_driver", ""),
+            "technical_confirmation": dossier.get("technical_confirmation", ""),
+            "pressure_context": dossier.get("pressure_context", ""),
+            "causality_note": dossier.get("causality_note", ""),
+            "key_risk": dossier.get("key_risk", ""),
+            "peer_snapshot": dossier.get("peer_snapshot", ""),
+            "sentiment_summary": (
+                f"{hs.sentiment_label.title()} ({hs.sentiment_score:.0%}), "
+                f"agreement {hs.agreement}, breadth {getattr(hs, 'breadth', 'UNKNOWN')}"
+            ),
+            "relative_strength_note": (
+                f"{sector_changes.get(sector, 0.0):+.2f}% today vs peer average {peer_avg:+.2f}% "
+                f"(relative strength {relative_strength:+.2f}%)."
+            ),
+            "evidence_lines": [
+                f"{item['reason_category']} ({describe_time_horizon(item.get('time_horizon'))}, score {item['reason_score']:.2f}): {item['headline']}"
+                for item in dossier.get("ranked_evidence", [])[:3]
+            ],
+            "pick_lines": (
+                [f"Top pick {pick['name']}: {pick['reason']}" for pick in top_picks[:2]] +
+                [f"Avoid {pick['name']}: {pick['reason']}" for pick in avoid_picks[:2]]
+            ),
+            "macro_critical": macro_critical,
+            "macro_irrelevant": macro_irrelevant,
+            "taxonomy": dossier.get("taxonomy", []),
+            "subsector_notes": subsector_notes,
+            "news_bucket_lines": build_sector_news_bucket_lines(sector_news.get(sector, [])),
+        })
+
+    return payloads
+
+
+def build_stock_analysis_payload(stock_dossier):
+    payload = dict(stock_dossier)
+    payload["evidence_lines"] = [
+        f"{item['reason_category']} ({describe_time_horizon(item.get('time_horizon'))}, score {item['reason_score']:.2f}): {item['headline']}"
+        for item in stock_dossier.get("ranked_evidence", [])[:3]
+    ]
+    return payload
+
+
 def append_evaluation_cases(cases, output_path=None):
     if output_path is None:
         output_path = Path(__file__).with_name("evaluation_cases.jsonl")
@@ -968,55 +1080,21 @@ def append_evaluation_cases(cases, output_path=None):
 
 @st.cache_data(ttl=900)
 def analyze_stock_with_llm(stock_dossier, deep_dive=False):
-    system_prompt = """You explain why a single Indian stock moved today.
-
-Rules:
-1. Use the supplied stock-specific evidence first, sector context second, macro third.
-2. Respect the move type exactly. If it is TECHNICAL_ONLY, do not invent a news catalyst.
-3. Use the taxonomy tags as hints for what type of driver matters most.
-4. Mention relative strength vs sector and vs Nifty explicitly.
-5. Mention stock-level technical context: gap, breakout/breakdown, relative volume, range expansion.
-6. If evidence state is INSUFFICIENT_EVIDENCE, say the driver confidence is weak and the move may be flow-driven.
-7. If price contradicts the news, call out contradiction/divergence directly.
-8. Do not say a headline caused the move unless the data proves it; use "likely driver" or "plausible catalyst".
-9. Treat elevated volume as buying/selling pressure, not confirmed institutional flow.
-10. Use the article time horizons to explain why immediate risk can outweigh medium-term positives.
-
-Output:
-- 1 short heading line
-- 4-6 sentences
-- End with one key risk sentence
-"""
-
-    user_prompt = f"""
-STOCK: {stock_dossier['stock_name']} ({stock_dossier['ticker']})
-SECTOR: {stock_dossier['sector']}
-MOVE TYPE: {stock_dossier['move_type']}
-EVIDENCE STATE: {stock_dossier['evidence_state']}
-TAXONOMY: {", ".join(stock_dossier.get('taxonomy', []))}
-DAILY CHANGE: {stock_dossier['daily_change']:+.2f}%
-RELATIVE STRENGTH VS SECTOR: {stock_dossier['relative_strength_vs_sector']:+.2f}%
-RELATIVE STRENGTH VS NIFTY: {stock_dossier['relative_strength_vs_nifty']:+.2f}%
-PRIMARY DRIVER: {stock_dossier['primary_driver']}
-SECONDARY DRIVER: {stock_dossier['secondary_driver']}
-TECHNICAL CONFIRMATION: {stock_dossier['technical_confirmation']}
-PEER SNAPSHOT: {stock_dossier['peer_snapshot']}
-KEY RISK: {stock_dossier['key_risk']}
-PRESSURE CONTEXT: {stock_dossier['pressure_context']}
-CAUSALITY NOTE: {stock_dossier['causality_note']}
-RANKED EVIDENCE:
-{chr(10).join(f"- {item['headline']} | {item['reason_category']} | {describe_time_horizon(item.get('time_horizon'))} | score {item['reason_score']:.2f}" for item in stock_dossier.get('ranked_evidence', [])[:4])}
-"""
+    stock_payload = build_stock_analysis_payload(stock_dossier)
+    deterministic_report = render_stock_report(stock_payload)
+    system_prompt, user_prompt = stock_writer_prompts(stock_payload, deterministic_report)
 
     if deep_dive:
         try:
             response = gemini_client.models.generate_content(
                 model="models/gemini-2.5-flash", contents=f"{system_prompt}\n\n{user_prompt}"
             )
-            return response.text
+            polished = response.text
+            is_valid, _issues = validate_stock_report(polished, stock_payload)
+            return polished if is_valid else deterministic_report
         except Exception as exc:
             log_fetch_warning("Gemini stock analysis", exc)
-            return f"⚠️ Stock analysis failed: {str(exc)}"
+            return deterministic_report
 
     try:
         response = client.chat.completions.create(
@@ -1028,10 +1106,12 @@ RANKED EVIDENCE:
                 {"role": "user", "content": user_prompt},
             ],
         )
-        return response.choices[0].message.content
+        polished = response.choices[0].message.content
+        is_valid, _issues = validate_stock_report(polished, stock_payload)
+        return polished if is_valid else deterministic_report
     except Exception as exc:
         log_fetch_warning("Groq stock analysis", exc)
-        return f"⚠️ Stock analysis failed: {str(exc)}"
+        return deterministic_report
 # ══════════════════════════════════════════════════════════════
 # DATA FETCHING FUNCTIONS
 # ══════════════════════════════════════════════════════════════
@@ -1220,101 +1300,7 @@ def get_sector_news(sector_name, limit=10):
 def analyze_with_llm(prices, nifty_data, selected_sectors, hybrid_results,
                      global_sentiment, sector_changes, deep_dive=False, sector_news=None,
                      sector_dossiers=None):
-    """
-    The LLM now EXPLAINS pre-computed hybrid signals. It no longer decides them.
-    Prompt reduced from ~750 lines to ~100 lines.
-    """
-    sectors_text = ", ".join(selected_sectors)
-
-    # Build hybrid signal context for the LLM
-    signal_context = ""
-    for sector, hs in hybrid_results.items():
-        signal_context += f"\n--- {sector} ---\n"
-        signal_context += f"Signal: {hs.signal} (confidence: {hs.confidence:.0%})\n"
-        m_score = getattr(hs, "momentum_score", 0.5)
-        v_score = getattr(hs, "volume_score", 0.5)
-        breadth = getattr(hs, "breadth", "UNKNOWN")
-
-        signal_context += f"Momentum: score {m_score:.2f} (daily change {sector_changes.get(sector, 0.0):+.2f}%) — WEIGHT 40% (25% Daily, 35% Weekly, 25% Monthly, 15% MA Bias)\n"
-        signal_context += f"Technical: {hs.technical_direction} ({hs.technical_confidence:.0%}) — WEIGHT 25%\n"
-        signal_context += f"Volume: score {v_score:.2f} — WEIGHT 20%\n"
-        signal_context += f"Sentiment: {hs.sentiment_label} ({hs.sentiment_score:.0%}) — WEIGHT 15%\n"
-        signal_context += f"Agreement: {hs.agreement}\n"
-        signal_context += f"Breadth: {breadth}\n"
-        for r in hs.reasoning:
-            signal_context += f"  {r}\n"
-        if hs.crash_warning:
-            signal_context += "  \U0001f6a8 CRASH WARNING ACTIVE\n"
-        if hs.rally_alert:
-            signal_context += "  \U0001f680 RALLY ALERT ACTIVE\n"
-
-        # Subsector divergence data
-        tech_details = hs.technical_details
-        if tech_details.get("has_divergence"):
-            signal_context += "  \u26a0\ufe0f SUBSECTOR DIVERGENCE DETECTED:\n"
-            for sub_name, sub_data in tech_details.get("subsectors", {}).items():
-                signal_context += f"    {sub_data['label']}: {sub_data['direction']} (score {sub_data['score']})\n"
-                extra = sub_data.get('extra', {})
-                if 'crude_impact' in extra:
-                    signal_context += f"      Crude impact: {extra['crude_impact']} — {extra.get('logic', '')}\n"
-                if 'driver' in extra:
-                    signal_context += f"      Key driver: {extra['driver']}\n"
-
-        # Macro relevance weights
-        macro_w = tech_details.get("macro_weights", {})
-        if macro_w:
-            irrelevant = [k for k, v in macro_w.items() if v < 0.2]
-            critical = [k for k, v in macro_w.items() if v >= 0.7]
-            if irrelevant:
-                signal_context += f"  IRRELEVANT macro factors (DO NOT use): {', '.join(irrelevant)}\n"
-            if critical:
-                signal_context += f"  CRITICAL macro factors (MUST use): {', '.join(critical)}\n"
-
-        # Stock picks with reasons + momentum data
-        top_picks = tech_details.get("top_picks", [])
-        avoid_picks = tech_details.get("avoid_picks", [])
-        if top_picks:
-            signal_context += "  TOP PICKS (momentum-verified):\n"
-            for p in top_picks:
-                signal_context += f"    \U0001f7e2 {p['name']}: {p['reason']} (tech score: {p.get('score', 0):.3f}, daily: {p.get('daily_change', 0):+.2f}%, RSI: {p.get('rsi', 50):.0f})\n"
-        if avoid_picks:
-            signal_context += "  STOCKS TO AVOID (momentum-verified bearish):\n"
-            for p in avoid_picks:
-                signal_context += f"    \U0001f534 {p['name']}: {p['reason']} (tech score: {p.get('score', 0):.3f}, daily: {p.get('daily_change', 0):+.2f}%, RSI: {p.get('rsi', 50):.0f})\n"
-        if not avoid_picks:
-            signal_context += "  NO STOCKS TO AVOID: All stocks in this sector have neutral-to-positive momentum.\n"
-
-        dossier = (sector_dossiers or {}).get(sector, {})
-        if dossier:
-            signal_context += f"  Movement Classification: {dossier.get('move_type', 'MIXED')}\n"
-            signal_context += f"  Evidence State: {dossier.get('evidence_state', 'SUFFICIENT_EVIDENCE')}\n"
-            signal_context += f"  Event Taxonomy: {', '.join(dossier.get('taxonomy', []))}\n"
-            signal_context += f"  Primary Driver: {dossier.get('primary_driver', '')}\n"
-            signal_context += f"  Secondary Driver: {dossier.get('secondary_driver', '')}\n"
-            signal_context += f"  Technical Confirmation: {dossier.get('technical_confirmation', '')}\n"
-            signal_context += f"  Volume Interpretation: {dossier.get('pressure_context', '')}\n"
-            signal_context += f"  Causality Note: {dossier.get('causality_note', '')}\n"
-            signal_context += f"  Key Risk / Contradiction: {dossier.get('key_risk', '')}\n"
-            signal_context += f"  Peer Snapshot: {dossier.get('peer_snapshot', '')}\n"
-            evidence_lines = dossier.get("ranked_evidence", [])
-            if evidence_lines:
-                signal_context += "  Ranked Evidence:\n"
-                for evidence in evidence_lines[:3]:
-                    signal_context += (
-                        f"    - [{evidence.get('reason_category', 'sector sentiment')}] "
-                        f"{describe_time_horizon(evidence.get('time_horizon'))}, "
-                        f"score {evidence.get('reason_score', 0):.2f}: {evidence.get('headline', '')}\n"
-                    )
-
-    # Global sentiment summary
-    sent_summary = (
-        f"Overall News Sentiment: {global_sentiment.get('aggregate_label', 'neutral')} "
-        f"(score: {global_sentiment.get('aggregate_score', 0.5):.0%})\n"
-        f"Positive: {global_sentiment.get('positive_pct', 0):.0f}% | "
-        f"Negative: {global_sentiment.get('negative_pct', 0):.0f}% | "
-        f"Neutral: {global_sentiment.get('neutral_pct', 0):.0f}%"
-    )
-
+    """Polish a deterministic sector report with a compact writer prompt."""
     nifty_text = "\n".join(f"- Nifty {k}: {v}" for k, v in nifty_data.items())
 
     try:
@@ -1324,178 +1310,34 @@ def analyze_with_llm(prices, nifty_data, selected_sectors, hybrid_results,
     except Exception as exc:
         log_fetch_warning("Nasdaq context fetch", exc)
         nasdaq_text = "N/A"
-
-    sector_news_text = ""
-    if sector_news:
-        bucket_labels = {
-            "global_macro": "GLOBAL MACRO / GEOPOLITICAL",
-            "regulatory": "REGULATORY / POLICY",
-            "sectoral": "SECTORAL NEWS",
-        }
-        for sector, articles in sector_news.items():
-            if not articles:
-                continue
-
-            sector_news_text += f"\n{sector.upper()} NEWS DRIVERS:\n"
-            bucketed_articles = {"global_macro": [], "regulatory": [], "sectoral": []}
-            for article in articles:
-                bucketed_articles.setdefault(article.get("bucket", "sectoral"), []).append(article)
-
-            for bucket in ("global_macro", "regulatory", "sectoral"):
-                bucket_articles = bucketed_articles.get(bucket, [])
-                if not bucket_articles:
-                    continue
-                sector_news_text += f"{bucket_labels[bucket]}:\n"
-                for article in bucket_articles[:3]:
-                    sector_news_text += (
-                        f"- {article['headline']} | {article.get('summary', '')} "
-                        f"| Source: {article.get('source', '')} "
-                        f"| Time: {article.get('published_at', '')}\n"
-                    )
-            sector_news_text += "\n"
-
-    if deep_dive:
-        output_instructions = """
-For each sector provide:
-### [Sector] | Nifty: [exact %] | Signal: [use the pre-computed signal above]
-
-📊 MACRO PICTURE: ONLY use macro factors marked CRITICAL above. DO NOT reference factors marked IRRELEVANT.
-
-🧭 MOVE TYPE:
-  - Use the supplied movement classification exactly.
-  - If it is TECHNICAL_ONLY, do not force a fake headline-driven explanation.
-  - If it is NEWS_DRIVEN, lead with the ranked evidence.
-
-🌍 GLOBAL / REGULATORY / SECTOR NEWS DRIVERS:
-  - Use the provided news buckets.
-  - Prefer geopolitical/global macro themes if present.
-  - If those are thin, use regulatory or sectoral themes instead.
-  - Mention at least 2 concrete themes from the supplied articles.
-  - Do NOT write "No relevant geopolitical headlines" unless every bucket is empty.
-
-🏭 FUNDAMENTAL ANALYSIS: Company-level impact, margins, supply chains
-  - If SUBSECTOR DIVERGENCE is flagged, you MUST explain which subsector benefits and which suffers, and WHY.
-  - For Oil & Gas: Always separate upstream (ONGC, Oil India) vs downstream (BPCL, HPCL, IOC) impact.
-  - DO NOT list Top Picks or Stocks to Avoid here. Reserve those for the SIGNAL EXPLANATION section ONLY.
-
-🔄 RELATIVE STRENGTH: Compare this sector's daily % change against the other analyzed sectors to identify if capital is rotating IN or OUT compared to peers.
-
-📰 NEWS SENTIMENT: Reference the FinBERT polarity — cite specific bullish/bearish news themes. Do NOT mention specific small headline counts.
-
-🎯 SIGNAL EXPLANATION: Explain WHY the hybrid system produced this signal
-   - Explicitly state that Momentum (40% overall weight) is driven by a stable multi-timeframe blend (25% Daily, 35% Weekly, 25% Monthly, 15% MA Bias), and Technicals are 25% of the composite score.
-   - Explicitly state that Sentiment (15%) acts only as a weak filter and DOES NOT override the price trend.
-   - Top Picks: Use the TOP PICKS provided above — explain each stock's specific mechanism
-   - Avoid: Use the STOCKS TO AVOID provided above — explain why each suffers
-   - Key Risk: one thing to watch tomorrow
-
-IMPORTANT FORMATTING RULE: You MUST leave a blank line between every major section (between Macro, News Drivers, Fundamental, Relative Strength, News, and Signal) so they do not blend into a single paragraph.
-"""
-    else:
-        output_instructions = """
-For each sector provide:
-### [Sector] | Nifty: [exact %] | Signal: [use the pre-computed signal above]
-
-- Reasoning: [3 points — technical + sentiment + ONLY relevant macro factors]
-- IMPORTANT: Only reference macro factors marked as CRITICAL. Do NOT use IRRELEVANT factors.
-- Move Type: Use the supplied classification. If it says TECHNICAL_ONLY, explain the move as technical/flow-driven and do not invent a news catalyst.
-- News Drivers: Use the supplied sector/global/regulatory news buckets and mention 1-2 concrete themes. Do NOT say "no geopolitical headlines" when other relevant sector or policy news exists.
-- If SUBSECTOR DIVERGENCE flagged: Explain which subsector benefits vs suffers.
-- \U0001f504 RELATIVE STRENGTH: Compare this sector's daily % change against the other analyzed sectors to identify capital rotation.
-- Top Picks: Use the provided picks with their specific reasons. Explain WHY each stock benefits/suffers today.
-"""
-
-    system_prompt = f"""You are a data-driven Indian stock market analyst. Your role is to EXPLAIN
-pre-computed hybrid signals, NOT to decide them.
-
-ARCHITECTURE (v2.8 — Momentum-First):
-The signal is computed as: 40% Price Momentum + 25% Technical Indicators + 20% Volume Confirmation + 15% Sentiment.
-Price momentum is the PRIMARY signal and uses a stable multi-timeframe calculation (25% Daily, 35% Weekly, 25% Monthly, 15% MA Bias). Sentiment is a SECONDARY filter.
-
-RULES:
-1. The signal (\U0001f7e2/\U0001f7e1/\U0001f534) has been computed by a hybrid ML system. Use it EXACTLY as provided.
-2. Explain the reasoning using the technical, momentum, volume, and sentiment data provided.
-3. Use ONLY the data provided. Never invent news, fundamentals, or data.
-4. Use exact prices and percentages from the data.
-5. Only reference currently listed NSE companies.
-6. MACRO RELEVANCE: Each sector has CRITICAL and IRRELEVANT macro factors listed.
-   - NEVER mention IRRELEVANT factors (e.g., do NOT mention Nasdaq for Oil & Gas).
-   - ALWAYS reference CRITICAL factors with exact values.
-7. SUBSECTOR DIVERGENCE: When flagged, you MUST explain the split.
-   - For Oil & Gas: Upstream (ONGC) benefits from high crude, Downstream (BPCL/HPCL) suffers.
-   - For Metals: Ferrous (Tata Steel) driven by China demand, Non-Ferrous (Hindalco) by LME prices.
-8. STOCK PICKS: Use the pre-computed momentum-verified picks EXACTLY as provided.
-   - NEVER override stock picks. If the system says a stock is a top pick, explain WHY using the provided reason.
-   - NEVER add a stock to the avoid list unless the system explicitly flagged it as avoid.
-   - If no stocks are flagged to avoid, say "All stocks show neutral-to-positive momentum."
-   - Explain WHY each stock benefits/suffers based on the SPECIFIC mechanism and data provided.
-9. ANTI-HALLUCINATION RULES (CRITICAL):
-   - You are evaluating INTRADAY MOMENTUM. Long-term fundamental analysis is strictly FORBIDDEN.
-   - NEVER generate your own fundamental analysis. Use ONLY reasoning data from the hybrid signal.
-   - DO NOT USE words like "capex", "margins", "subsidiary", "inflation", or "valuation" unless explicitly present in the provided reasoning data.
-   - NEVER claim that sentiment or news "overrides" the technical trend. Mathematically, Momentum is 40% and Sentiment is only 15%. Sentiment is a mathematically weak filter.
-   - If the data says a stock is bullish, DO NOT contradict it with your own analysis.
-10. SENTIMENT-PRICE DIVERGENCE: If flagged as DIVERGENCE_BULLISH, explain this as bullish divergence / price absorption,
-    not proven institutional buying. If flagged as DIVERGENCE_BEARISH, explain it as bearish divergence / selling pressure,
-    not confirmed distribution unless multi-day evidence is supplied.
-11. NEWS USAGE: The supplied sector news is already bucketed into global macro, regulatory, and sectoral drivers.
-    - If any bucket is populated, use it.
-    - Prefer concrete article themes over generic fallback language.
-    - Never write that there are no relevant drivers when bucketed articles exist.
-12. DRIVER RANKING: Each sector also includes a movement classification plus ranked evidence.
-    - Lead with the Primary Driver when it is credible.
-    - Mention Secondary Driver only if it adds information.
-    - Use Key Risk / Contradiction to explain when price is ignoring news.
-13. EVIDENCE STATE: If evidence state is INSUFFICIENT_EVIDENCE, say the move may be flow-driven and avoid overclaiming.
-14. CAUSALITY: Do not say a headline "caused" the move unless the data explicitly proves it. Use phrasing like "likely driver", "coincided with", or "plausible catalyst".
-15. VOLUME CLAIMS: A 1.2x-2.0x volume reading is only elevated activity or selling/buying pressure. Do not call it institutional buying/selling unless stronger evidence is explicitly supplied.
-16. DISTRIBUTION / ACCUMULATION: Treat these as hypotheses only when multi-day price-volume weakness/strength is present. Otherwise say "possible pressure" or "price-news divergence".
-17. TIME HORIZON: Respect the supplied article horizons. Immediate macro risk can outweigh medium-term positive news without being a true contradiction.
-
-{output_instructions}
-
-End with: \u26a0\ufe0f This is not financial advice. For educational purposes only."""
-
-    user_prompt = f"""
-LIVE DATA:
-- Crude Oil: ${prices['oil']}/barrel | Gold: ${prices['gold']}/oz | USD/INR: {prices['usd_inr']}
-- US 10Y Yield: {prices.get('bond_10y', 'N/A')}% | India G-Sec: {prices.get('india_gsec', 'N/A')}%
-- Copper: ${prices.get('copper', 'N/A')}/lb | Steel: ${prices.get('steel', 'N/A')}
-- Nasdaq: {nasdaq_text}
-
-SECTOR PERFORMANCE TODAY:
-{chr(10).join(f"- {s}: {sector_changes.get(s, 0):.2f}%" for s in selected)}
-
-NIFTY SECTORS:
-{nifty_text}
-
-FINBERT ML SENTIMENT:
-{sent_summary}
-
-HYBRID SIGNAL RESULTS (USE THESE — DO NOT OVERRIDE):
-{signal_context}
-{sector_news_text}
-Analyze: {sectors_text}"""
+    market_context = build_market_context_payload(prices, global_sentiment, nasdaq_text)
+    sector_payloads = build_sector_analysis_payloads(
+        selected_sectors, hybrid_results, sector_dossiers or {}, sector_changes, nifty_data, sector_news or {}
+    )
+    deterministic_report = render_sector_report(sector_payloads, deep_dive=deep_dive)
+    system_prompt, user_prompt = sector_writer_prompts(market_context, deterministic_report, deep_dive)
 
     if deep_dive:
         try:
             response = gemini_client.models.generate_content(
                 model="models/gemini-2.5-flash", contents=f"{system_prompt}\n\n{user_prompt}")
-            return response.text
+            polished = response.text
+            is_valid, _issues = validate_sector_report(polished, sector_payloads, deep_dive)
+            return polished if is_valid else deterministic_report
         except Exception as exc:
             log_fetch_warning("Gemini analysis", exc)
-            return f"⚠️ Gemini error: {str(exc)}"
+            return deterministic_report
     else:
         try:
             response = client.chat.completions.create(
                 model="llama-3.1-8b-instant", temperature=0.0, max_tokens=1000,
                 messages=[{"role": "system", "content": system_prompt}, {"role": "user", "content": user_prompt}])
-            return response.choices[0].message.content
+            polished = response.choices[0].message.content
+            is_valid, _issues = validate_sector_report(polished, sector_payloads, deep_dive)
+            return polished if is_valid else deterministic_report
         except Exception as exc:
             log_fetch_warning("Groq analysis", exc)
-            if "rate_limit" in str(exc).lower():
-                return "⚠️ Groq rate limit hit. Please wait 60 seconds."
-            return f"⚠️ Analysis failed: {str(exc)}"
+            return deterministic_report
 
 # ══════════════════════════════════════════════════════════════
 # UI HELPER FUNCTIONS
@@ -2042,4 +1884,3 @@ else:
     </div>""", unsafe_allow_html=True)
 
 # Force Streamlit reload to clear cached imported modules
-

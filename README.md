@@ -2,7 +2,7 @@
 
 <img src="./geoalpha_logo.png" alt="GeoAlpha Logo" width="180" />
 
-# 🌍 GeoAlpha
+# GeoAlpha
 ### Real-Time Momentum-First Market Intelligence Engine for Indian Equities
 
 [![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB?style=for-the-badge&logo=python&logoColor=white)](https://www.python.org/)
@@ -11,21 +11,21 @@
 [![HuggingFace](https://img.shields.io/badge/HuggingFace-FFD21E?style=for-the-badge&logo=huggingface&logoColor=black)](https://huggingface.co/)
 [![Groq](https://img.shields.io/badge/Groq-Llama%203.1-f36c00?style=for-the-badge)](https://groq.com/)
 [![Gemini](https://img.shields.io/badge/Google-Gemini%202.5-4285F4?style=for-the-badge&logo=google&logoColor=white)](https://ai.google.dev/)
-[![Tests](https://img.shields.io/badge/Pytest-27%20Passed-brightgreen?style=for-the-badge&logo=pytest&logoColor=white)](#testing)
+[![Tests](https://img.shields.io/badge/Pytest-27%20Passed-brightgreen?style=for-the-badge&logo=pytest&logoColor=white)](#automated-testing)
 
 </div>
 
 ---
 
-## 📌 Overview
+## Overview
 
-**GeoAlpha** is a state-of-the-art market intelligence platform designed for the Indian Stock Market (NSE/BSE). By combining **multi-timeframe price momentum**, **technical indicator guardrails**, **volume confirmation aggregation**, and **FinBERT NLP sentiment analysis**, GeoAlpha synthesizes real-time market signals and generates anti-hallucinatory AI market reports.
+**GeoAlpha** is a market intelligence platform engineered for the Indian Equity Market (NSE/BSE). By integrating **multi-timeframe price momentum**, **technical indicator guardrails**, **volume confirmation metrics**, and **FinBERT NLP sentiment analysis**, GeoAlpha synthesizes real-time market signals and generates anti-hallucinatory AI analytical reports.
 
-Unlike traditional sentiment models that suffer from market lag or generate false signals on noisy news, GeoAlpha prioritizes **price momentum as the primary vector** while leveraging FinBERT sentiment to detect critical **Sentiment-Price Divergences** (e.g., identifying institutional accumulation when negative news coincides with rising price action).
+Unlike traditional sentiment models that suffer from lag or generate false signals during market volatility, GeoAlpha treats **price momentum as the primary signal vector** while utilizing FinBERT sentiment to identify **Sentiment-Price Divergences** (e.g., detecting institutional accumulation when adverse news coincides with positive price action).
 
 ---
 
-## 📐 Architecture (v2.9)
+## System Architecture
 
 ```mermaid
 flowchart TD
@@ -59,136 +59,137 @@ flowchart TD
 
 ---
 
-## ⚡ Key Features
+## Key Features
 
-- 🎯 **Momentum-First Hybrid Scoring Matrix**:
-  - **40% Multi-Timeframe Momentum**: Daily (25%), Weekly (35%), Monthly (25%), and MA Trend Bias (15%).
-  - **25% Technical Guardrails**: Trend alignment, moving average ribbons, and expanded RSI threshold zones (30-40 bearish leaning, 60-70 bullish leaning).
-  - **20% Volume Confirmation**: Aggregates stock-level volume metrics when sector index volume is missing.
-  - **15% FinBERT Sentiment Analysis**: Powered by HuggingFace Transformers specifically tuned for financial domain NLP.
+* **Momentum-First Hybrid Scoring Matrix**:
+  * **40% Multi-Timeframe Momentum**: Integrates Daily (25%), Weekly (35%), Monthly (25%), and Moving Average Trend Bias (15%).
+  * **25% Technical Guardrails**: Evaluates trend alignment, moving average ribbons, and expanded RSI threshold zones (30–40 bearish leaning, 60–70 bullish leaning).
+  * **20% Volume Confirmation**: Aggregates stock-level volume metrics when sector index volume is unavailable.
+  * **15% FinBERT Sentiment Analysis**: Utilizes domain-adapted HuggingFace Transformers for financial natural language processing.
 
-- 🔍 **Sentiment-Price Divergence Engine**:
-  - Automatically identifies institutional accumulation (e.g., bad news flow coupled with strong upward price action) or distribution (good news flow coupled with declining price action).
+* **Sentiment-Price Divergence Detection**:
+  * Automatically flags institutional accumulation (adverse news flow accompanied by upward price action) and distribution (favorable news flow accompanied by price degradation).
 
-- 🏢 **Granular Subsector Divergence**:
-  - Differentiates upstream vs. downstream Oil & Gas, Ferrous vs. Non-Ferrous Metals, and IT Services vs. Products to isolate intra-sector rotation.
+* **Granular Subsector Divergence**:
+  * Distinguishes between upstream vs. downstream Oil & Gas, Ferrous vs. Non-Ferrous Metals, and IT Services vs. Products to track intra-sector capital rotation.
 
-- 🛡️ **LLM Anti-Hallucination Guardrails**:
-  - Custom prompt framing enforces strict factual boundaries, preventing LLMs from fabricating financial metrics, quarterly earnings, or non-existent fundamental drivers.
+* **LLM Anti-Hallucination Guardrails**:
+  * Enforces strict prompt boundaries to prevent LLMs from fabricating financial metrics, quarterly figures, or ungrounded catalysts.
 
-- 😱 **Market Mood / Fear & Greed Composite**:
-  - Real-time gauge combining volume-weighted price momentum and technical breath across major benchmark sector indices.
+* **Market Fear & Greed Composite Index**:
+  * Computes a real-time composite index leveraging volume-weighted price momentum and technical breadth across sector benchmarks.
 
-- 📊 **Stock Spotlight Analysis**:
-  - Stock-specific news prioritization, relative strength index tracking, gap detection, and breakout confirmation.
+* **Stock Spotlight Analysis**:
+  * Prioritizes stock-specific news, relative strength indices, gap detection, and breakout confirmation.
 
-- 🧪 **Evaluation Pipeline**:
-  - Live execution snapshots can be logged directly to `evaluation_cases.jsonl` and evaluated using `explanation_evaluator.py` to benchmark LLM explanation precision against market movement.
+* **Evaluation & Benchmarking Framework**:
+  * Records execution snapshots to `evaluation_cases.jsonl` and evaluates explanation fidelity against price action via `explanation_evaluator.py`.
 
-- 🎨 **Glassmorphic Streamlit UI**:
-  - Modern, dark-mode design with glowing signal status cards, dynamic Plotly charts, and interactive deep-dive panels.
+* **Streamlit Dashboard**:
+  * Designed with dark-mode aesthetic, structured 4-panel signal status cards, dynamic Plotly visualizations, and interactive analytical controls.
 
 ---
 
-## 🛠️ Tech Stack
+## Tech Stack
 
 | Domain | Technology / Library |
 | :--- | :--- |
-| **Frontend UI** | Streamlit, Custom Glassmorphic CSS |
+| **Frontend UI** | Streamlit, Custom CSS |
 | **Visualizations** | Plotly Express & Graph Objects |
 | **NLP & Sentiment** | HuggingFace Transformers, FinBERT (`ProsusAI/finbert`), PyTorch |
-| **Data Engine** | `yfinance`, NumPy, Python `requests` |
+| **Data Engine** | `yfinance`, NumPy, `requests` |
 | **LLM Inference** | Groq (`llama-3.1-70b-versatile`), Google Gemini (`gemini-2.5-flash`) |
 | **Environment & Config** | `python-dotenv`, `pytz` |
 | **Testing & Evaluation** | Pytest (27 Unit Tests), Custom Evaluation Pipeline |
 
 ---
 
-## 🚀 Quickstart & Setup
+## Getting Started
 
 ### Prerequisites
-- Python 3.10 or higher
-- Git
+* Python 3.10 or higher
+* Git
 
-### 1. Clone Repository
-```bash
-git clone https://github.com/ADITYAKNVS/geoalpha.git
-cd geoalpha
-```
+### Installation
 
-### 2. Set Up Virtual Environment & Dependencies
-```bash
-python3 -m venv .venv
-source .venv/bin/activate
-pip install -r requirements.txt
-```
+1. Clone the repository:
+   ```bash
+   git clone https://github.com/ADITYAKNVS/geoalpha.git
+   cd geoalpha
+   ```
 
-### 3. Configure API Keys
-Copy `.env.example` to `.env` and enter your relevant API credentials:
+2. Set up virtual environment and install dependencies:
+   ```bash
+   python3 -m venv .venv
+   source .venv/bin/activate
+   pip install -r requirements.txt
+   ```
 
-```bash
-cp .env.example .env
-```
+3. Configure environment variables:
+   Copy `.env.example` to `.env` and populate your API credentials:
+   ```bash
+   cp .env.example .env
+   ```
 
-```env
-# Supported API Keys
-FINNHUB_API_KEY=your_finnhub_key
-GROQ_API_KEY=your_groq_key
-NEWSDATA_API_KEY=your_newsdata_key
-MARKETAUX_API_KEY=your_marketaux_key
-GNEWS_API_KEY=your_gnews_key
-GEMINI_API_KEY=your_gemini_key
-```
+   Example `.env` configuration:
+   ```env
+   FINNHUB_API_KEY=your_finnhub_key
+   GROQ_API_KEY=your_groq_key
+   NEWSDATA_API_KEY=your_newsdata_key
+   MARKETAUX_API_KEY=your_marketaux_key
+   GNEWS_API_KEY=your_gnews_key
+   GEMINI_API_KEY=your_gemini_key
+   ```
 
-### 4. Run the Streamlit Dashboard
-```bash
-streamlit run app.py
-```
+4. Launch the application:
+   ```bash
+   streamlit run app.py
+   ```
 
 ---
 
-## 📊 Signal Breakdown & Scoring Weights
+## Signal Formulation
 
 $$\text{GeoAlpha Score} = 0.40 \cdot \mathcal{M} + 0.25 \cdot \mathcal{T} + 0.20 \cdot \mathcal{V} + 0.15 \cdot \mathcal{S}$$
 
 Where:
-- $\mathcal{M}$ = Multi-Timeframe Momentum Score
-- $\mathcal{T}$ = Technical Analysis & Trend Alignment Score
-- $\mathcal{V}$ = Volume Confirmation Ratio
-- $\mathcal{S}$ = FinBERT Sentiment Confidence Score
+* $\mathcal{M}$ = Multi-Timeframe Momentum Score
+* $\mathcal{T}$ = Technical Analysis & Trend Alignment Score
+* $\mathcal{V}$ = Volume Confirmation Ratio
+* $\mathcal{S}$ = FinBERT Sentiment Confidence Score
 
 ---
 
-## 🔬 Evaluation & Benchmarking Workflow
+## Evaluation & Benchmarking Workflow
 
-GeoAlpha includes an end-to-end evaluation benchmark to continuously score LLM explanation accuracy against real-world market outcomes.
+GeoAlpha includes an end-to-end evaluation pipeline to score LLM explanation precision against real-world market behavior.
 
-1. **Capture Live Snapshots**: While running the Streamlit app, click **"Save Evaluation Snapshot"** to store current market context and AI explanations in `evaluation_cases.jsonl`.
-2. **Label Cases**: Review recorded cases in `evaluation_cases.jsonl` and annotate true directional drivers.
-3. **Run Benchmark Evaluator**:
-```bash
-python3 explanation_evaluator.py evaluation_cases.jsonl
-```
+1. **Record Execution Snapshots**: Click **"Save Evaluation Snapshot"** in the Streamlit application to record current market indicators and AI outputs into `evaluation_cases.jsonl`.
+2. **Annotate Ground Truth**: Review cases in `evaluation_cases.jsonl` and assign directional labels.
+3. **Execute Evaluator**:
+   ```bash
+   python3 explanation_evaluator.py evaluation_cases.jsonl
+   ```
 
 ---
 
-## 🧪 Testing
+## Automated Testing
 
-Run the automated test suite powered by `pytest`:
+Run the automated test suite using `pytest`:
 
 ```bash
 pytest -v
 ```
 
-All 27 unit tests verify signal calculation, technical guardrails, sentiment parser logic, and evaluator components.
+The test suite covers signal calculation algorithms, technical guardrails, sentiment parser logic, and evaluator assertions.
 
 ---
 
-## 📂 Repository Structure
+## Project Structure
 
 ```
 geoalpha/
-├── app.py                            # Streamlit Application & Dashboard UI
+├── app.py                            # Streamlit Dashboard UI & Application Entry point
 ├── signal_combiner.py                # 4-Factor Weighted Signal Synthesis Engine
 ├── sentiment_engine.py               # FinBERT NLP Pipeline & News Fetchers
 ├── technical_guardrails.py           # Technical Indicators, RSI Zones & Volume Aggregation
@@ -205,12 +206,12 @@ geoalpha/
 
 ---
 
-## 📄 License
+## License
 
 Distributed under the MIT License. See `LICENSE` for details.
 
 ---
 
 <div align="center">
-  <sub>Built with ❤️ for Quantitative & Technical Traders in the Indian Stock Market.</sub>
+  <sub>Designed for Quantitative and Technical Analysis of Indian Equities.</sub>
 </div>
